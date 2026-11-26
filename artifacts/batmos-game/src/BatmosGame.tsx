@@ -244,12 +244,11 @@ export default function BatmosGame() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef  = useRef<SurvivalState>({
     power:100, hunger:100, thirst:100,
-    phase:'select', animal:'deer', gender:'male',
+    phase:'select', animal:'human', gender:'male',
     surviveTimer:0, quests:[], allQuestsDone:false, mateFound:false,
     elapsed:0, attackFlash:0,
   });
   const [ui, setUi]           = useState<SurvivalState>(stateRef.current);
-  const [selAnimal, setSelAnimal] = useState<AnimalKey>('deer');
   const [selGender, setSelGender] = useState<Gender>('male');
   const [interaction, setInteraction] = useState('');
   const [showQuests, setShowQuests]   = useState(false);
@@ -939,7 +938,7 @@ export default function BatmosGame() {
   //  RENDER
   // ═══════════════════════════════════════════════════════
   const phase = ui.phase;
-  const aDef  = ANIMALS[ui.animal] || ANIMALS.deer;
+  const aDef  = ANIMALS[ui.animal] || ANIMALS.human;
   const questsDoneCount = ui.quests.filter(q=>q.done).length;
 
   return (
@@ -962,33 +961,26 @@ export default function BatmosGame() {
         <div className="overlay select-overlay">
           <div className="select-panel">
             <div className="select-title">🌿 عالم البرية</div>
-            <div className="select-subtitle">اختر شخصيتك وابدأ رحلة البقاء</div>
-            <div className="animal-grid">
-              {(Object.keys(ANIMALS) as AnimalKey[]).map(key => {
-                const a = ANIMALS[key];
-                return (
-                  <div key={key} className={`animal-card${selAnimal===key?' selected':''}`} onClick={() => setSelAnimal(key)}>
-                    <div className="animal-icon">{a.icon}</div>
-                    <div className="animal-name">{a.nameAr}</div>
-                    <div className="animal-desc">{a.desc}</div>
-                    <div className="animal-diet">{a.diet==='herb'?'🌿 عاشب':a.diet==='carn'?'🥩 لاحم':'🍃 كل الأطعمة'}</div>
-                  </div>
-                );
-              })}
+            <div className="select-subtitle">ابدأ رحلة البقاء بشخصية إنسانية</div>
+            <div className="human-character-card">
+              <span className="human-character-icon">{ANIMALS.human.icon}</span>
+              <div className="human-character-copy">
+                <div className="animal-name">مستكشف بشري</div>
+                <div className="animal-desc">{ANIMALS.human.desc}</div>
+              </div>
+              <span className="human-character-badge">الشخصية</span>
             </div>
             <div className="gender-row">
               <span className="gender-label">الجنس:</span>
               <button className={`gender-btn${selGender==='male'?' active':''}`} onClick={() => setSelGender('male')}>♂ ذكر</button>
               <button className={`gender-btn${selGender==='female'?' active':''}`} onClick={() => setSelGender('female')}>♀ أنثى</button>
             </div>
-            {selAnimal && (
-              <div className="animal-preview-bar">
-                <span>{ANIMALS[selAnimal].icon} {ANIMALS[selAnimal].nameAr}</span>
-                <span>السرعة: {'▮'.repeat(Math.round(ANIMALS[selAnimal].speed/2))}</span>
-                <span>ارتفاع الرؤية: {ANIMALS[selAnimal].eyeH}م</span>
-              </div>
-            )}
-            <button className="btn-start" onClick={() => startGame(selAnimal, selGender)}>🌿 ابدأ الرحلة</button>
+            <div className="animal-preview-bar">
+              <span>{ANIMALS.human.icon} {ANIMALS.human.nameAr}</span>
+              <span>السرعة: {'▮'.repeat(Math.round(ANIMALS.human.speed/2))}</span>
+              <span>ارتفاع الرؤية: {ANIMALS.human.eyeH}م</span>
+            </div>
+            <button className="btn-start" onClick={() => startGame('human', selGender)}>🌿 ابدأ الرحلة</button>
           </div>
         </div>
       )}
