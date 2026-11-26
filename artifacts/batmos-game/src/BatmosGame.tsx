@@ -84,7 +84,7 @@ interface SurvivalState {
 interface Harvestable {
   id: number; mesh: THREE.Object3D; pos: THREE.Vector3;
   kind: 'tree' | 'rock'; hitsRemaining: number; totalHits: number;
-  alive: boolean; hitTimer: number;
+  alive: boolean; hitTimer: number; collisionRadius: number;
   baseRotation: THREE.Euler; baseScale: THREE.Vector3;
 }
 
@@ -98,6 +98,29 @@ function terrainH(x: number, z: number): number {
     noise2D(x / 55, z / 55) * 0.10 +
     noise2D(x / 24, z / 24) * 0.025
   ) * CFG.TERRAIN_H;
+}
+
+const PLAYER_COLLISION_RADIUS = 0.4;
+function isBlockedByHarvestable(x: number, z: number, harvestables: Harvestable[]): boolean {
+  return harvestables.some(node => {
+    if (!node.alive) return false;
+    const dx = x - node.pos.x, dz = z - node.pos.z;
+    const radius = PLAYER_COLLISION_RADIUS + node.collisionRadius + 0.04;
+    return dx*dx + dz*dz < radius*radius;
+  });
+}
+
+function moveWithWorldCollision(position: THREE.Vector3, dx: number, dz: number, harvestables: Harvestable[]): void {
+  const distance = Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.ceil(distance / (PLAYER_COLLISION_RADIUS * 0.5)));
+  const stepX = dx / steps, stepZ = dz / steps;
+  let x = position.x, z = position.z;
+  for (let i = 0; i < steps; i++) {
+    if (!isBlockedByHarvestable(x + stepX, z, harvestables)) x += stepX;
+    if (!isBlockedByHarvestable(x, z + stepZ, harvestables)) z += stepZ;
+  }
+  position.x = x;
+  position.z = z;
 }
 
 // Camera-relative bearing: 0 = straight ahead, positive = right
@@ -174,10 +197,12 @@ function makeAnimalMesh(key: AnimalKey, scale = 1.0): THREE.Group {
       arm.rotation.z = side * -0.1; g.add(arm);
       const hand = new THREE.Mesh(new THREE.SphereGeometry(0.095, 7, 6), skin);
       hand.position.set(side * 0.49, 0.84, 0.03); g.add(hand);
-      if (side === 1) {
+      if (side === -1) {
         const axe = makeAxeMesh();
         axe.position.set(0.01, -0.12, 0.12);
-        axe.rotation.z = -0.48;
+        axe.rotation.y = Math.PI;
+        axe.rotation.z = 0.48;
+        axe.userData.restRotation = { x: 0, z: 0.48 };
         axe.visible = false;
         hand.add(axe);
       }
@@ -425,7 +450,7 @@ export default function BatmosGame() {
       tg.position.set(tx, ty, tz); scene.add(tg);
       harvestables.push({
         id:i, mesh:tg, pos:new THREE.Vector3(tx,ty,tz),
-        kind:'tree', hitsRemaining:4, totalHits:4, alive:true, hitTimer:0,
+        kind:'tree', hitsRemaining:4, totalHits:4, alive:true, hitTimer:0, collisionRadius:0.42,
         baseRotation:tg.rotation.clone(), baseScale:tg.scale.clone(),
       });
     }
@@ -441,7 +466,7 @@ export default function BatmosGame() {
       rock.castShadow = true; rock.receiveShadow = true; scene.add(rock);
       harvestables.push({
         id:CFG.TREE_COUNT+i, mesh:rock, pos:new THREE.Vector3(rx,ry+s*0.4,rz),
-        kind:'rock', hitsRemaining:5, totalHits:5, alive:true, hitTimer:0,
+        kind:'rock', hitsRemaining:5, totalHits:5, alive:true, hitTimer:0, collisionRadius:s,
         baseRotation:rock.rotation.clone(), baseScale:rock.scale.clone(),
       });
     }
@@ -569,7 +594,7 @@ export default function BatmosGame() {
 
     // ── PLAYER START ─────────────────────────────────
     let startX=0, startZ=0;
-    while (terrainH(startX, startZ) < CFG.WATER_LEVEL+1) {
+    while (terrainH(startX, startZ) < CFG.WATER_LEVEL+1 || isBlockedByHarvestable(startX, startZ, harvestables)) {
       startX=(Math.random()-0.5)*60; startZ=(Math.random()-0.5)*60;
     }
     const playerPos = new THREE.Vector3(startX, terrainH(startX,startZ)+aDef.eyeH, startZ);
@@ -666,7 +691,7 @@ export default function BatmosGame() {
       if (isMoving) move.normalize().multiplyScalar(speed * dt);
 
       t.playerVel.y += CFG.GRAVITY * dt;
-      t.playerPos.add(move);
+      moveWithWorldCollision(t.playerPos, move.x, move.z, t.harvestables);
       t.playerPos.y += t.playerVel.y * dt;
 
       // Terrain collision
