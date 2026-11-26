@@ -17,7 +17,7 @@ const ANIMALS = {
 type AnimalKey = keyof typeof ANIMALS;
 const WILDLIFE_KEYS = ['deer', 'rabbit', 'leopard', 'tiger', 'lion'] satisfies readonly AnimalKey[];
 type Gender = 'male' | 'female';
-type GamePhase = 'select' | 'playing' | 'dead' | 'mated';
+type GamePhase = 'booting' | 'playing' | 'dead' | 'mated';
 type BotRole = 'predator' | 'prey' | 'mate' | 'neutral';
 type BotState = 'wander' | 'flee' | 'chase' | 'attack' | 'idle';
 
@@ -78,6 +78,14 @@ interface SurvivalState {
   phase: GamePhase; animal: AnimalKey; gender: Gender;
   surviveTimer: number; quests: QuestStep[]; allQuestsDone: boolean;
   mateFound: boolean; elapsed: number; attackFlash: number;
+  wood: number; stone: number; axeEquipped: boolean;
+  resourceNotice: string; resourceNoticeTimer: number;
+}
+interface Harvestable {
+  id: number; mesh: THREE.Object3D; pos: THREE.Vector3;
+  kind: 'tree' | 'rock'; hitsRemaining: number; totalHits: number;
+  alive: boolean; hitTimer: number;
+  baseRotation: THREE.Euler; baseScale: THREE.Vector3;
 }
 
 // ══════════════════════════════════════════════════════════
@@ -105,6 +113,19 @@ function getBearing(fromX: number, fromZ: number, toX: number, toZ: number, camY
 // ══════════════════════════════════════════════════════════
 function mat(hex: number, rough = 0.85, metal = 0): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: metal });
+}
+
+function makeAxeMesh(): THREE.Group {
+  const axe = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.9, 7), mat(0x76502d));
+  handle.position.y = 0.34;
+  axe.add(handle);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.13), mat(0x9ba5a8, 0.45, 0.55));
+  head.position.set(0.17, 0.72, 0);
+  axe.add(head);
+  axe.name = 'player-axe';
+  axe.userData.restRotation = { x: 0, z: -0.48 };
+  return axe;
 }
 
 function makeAnimalMesh(key: AnimalKey, scale = 1.0): THREE.Group {
@@ -153,6 +174,13 @@ function makeAnimalMesh(key: AnimalKey, scale = 1.0): THREE.Group {
       arm.rotation.z = side * -0.1; g.add(arm);
       const hand = new THREE.Mesh(new THREE.SphereGeometry(0.095, 7, 6), skin);
       hand.position.set(side * 0.49, 0.84, 0.03); g.add(hand);
+      if (side === 1) {
+        const axe = makeAxeMesh();
+        axe.position.set(0.01, -0.12, 0.12);
+        axe.rotation.z = -0.48;
+        axe.visible = false;
+        hand.add(axe);
+      }
 
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.115, 0.68, 7), pants);
       leg.position.set(side * 0.18, 0.43, 0); g.add(leg);
@@ -244,12 +272,12 @@ export default function BatmosGame() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef  = useRef<SurvivalState>({
     power:100, hunger:100, thirst:100,
-    phase:'select', animal:'human', gender:'male',
+    phase:'booting', animal:'human', gender:'male',
     surviveTimer:0, quests:[], allQuestsDone:false, mateFound:false,
-    elapsed:0, attackFlash:0,
+    elapsed:0, attackFlash:0, wood:0, stone:0, axeEquipped:false,
+    resourceNotice:'', resourceNoticeTimer:0,
   });
   const [ui, setUi]           = useState<SurvivalState>(stateRef.current);
-  const [selGender, setSelGender] = useState<Gender>('male');
   const [interaction, setInteraction] = useState('');
   const [showQuests, setShowQuests]   = useState(false);
 
@@ -287,6 +315,9 @@ export default function BatmosGame() {
     mateBot: BotAnimal | null;
     mateMarker: THREE.Group | null;
     compassTimer: number;
+    harvestables: Harvestable[];
+    axeCooldown: number;
+    axeSwingTimer: number;
   } | null>(null);
 
   // ── POINTER LOCK ──────────────────────────────────────
@@ -311,7 +342,8 @@ export default function BatmosGame() {
       power:100, hunger:100, thirst:100,
       phase:'playing', animal, gender,
       surviveTimer:0, quests, allQuestsDone:false, mateFound:false,
-      elapsed:0, attackFlash:0,
+      elapsed:0, attackFlash:0, wood:0, stone:0, axeEquipped:false,
+      resourceNotice:'', resourceNoticeTimer:0,
     };
     setUi({ ...stateRef.current });
 
@@ -377,6 +409,7 @@ export default function BatmosGame() {
     scene.add(waterPlane);
 
     // ── TREES ────────────────────────────────────────
+    const harvestables: Harvestable[] = [];
     for (let i = 0; i < CFG.TREE_COUNT; i++) {
       const tx = (Math.random()-0.5)*(S-20), tz = (Math.random()-0.5)*(S-20);
       const ty = terrainH(tx, tz);
@@ -390,6 +423,11 @@ export default function BatmosGame() {
         cone.position.y = 2.8+l*1.2; cone.castShadow = true; tg.add(cone);
       }
       tg.position.set(tx, ty, tz); scene.add(tg);
+      harvestables.push({
+        id:i, mesh:tg, pos:new THREE.Vector3(tx,ty,tz),
+        kind:'tree', hitsRemaining:4, totalHits:4, alive:true, hitTimer:0,
+        baseRotation:tg.rotation.clone(), baseScale:tg.scale.clone(),
+      });
     }
 
     // ── ROCKS ────────────────────────────────────────
@@ -401,6 +439,11 @@ export default function BatmosGame() {
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(s,0), mat(0x808070+Math.floor(Math.random()*0x101010)));
       rock.position.set(rx, ry+s*0.4, rz); rock.rotation.set(Math.random(),Math.random(),Math.random());
       rock.castShadow = true; rock.receiveShadow = true; scene.add(rock);
+      harvestables.push({
+        id:CFG.TREE_COUNT+i, mesh:rock, pos:new THREE.Vector3(rx,ry+s*0.4,rz),
+        kind:'rock', hitsRemaining:5, totalHits:5, alive:true, hitTimer:0,
+        baseRotation:rock.rotation.clone(), baseScale:rock.scale.clone(),
+      });
     }
 
     // ── SPARSE GRASS ──────────────────────────────────
@@ -547,6 +590,7 @@ export default function BatmosGame() {
       pointerLocked:false,
       mateBot, mateMarker,
       compassTimer:0,
+      harvestables, axeCooldown:0, axeSwingTimer:0,
     };
 
     // ── INPUT ─────────────────────────────────────────
@@ -555,6 +599,7 @@ export default function BatmosGame() {
       threeRef.current!.keys[e.code] = down;
       if (down && e.code === 'KeyQ') setShowQuests(v => !v);
       if (down && e.code === 'KeyF') handleInteract();
+      if (down && e.code === 'KeyE') handleAxeAction();
       if (down && e.code === 'Space') {
         const t = threeRef.current!;
         if (t.onGround) { t.playerVel.y = CFG.JUMP_FORCE; t.onGround = false; }
@@ -662,6 +707,38 @@ export default function BatmosGame() {
           });
         }
         t.playerMesh.rotation.y = t.playerFacing;
+        const axe = t.playerMesh.getObjectByName('player-axe');
+        if (axe && st.axeEquipped) {
+          const rest = axe.userData.restRotation as { x:number; z:number };
+          if (t.axeSwingTimer > 0) {
+            t.axeSwingTimer = Math.max(0, t.axeSwingTimer - dt);
+            const progress = 1 - t.axeSwingTimer / 0.42;
+            const swing = Math.sin(Math.min(1, progress) * Math.PI);
+            axe.rotation.x = rest.x - swing * 1.75;
+            axe.rotation.z = rest.z + swing * 0.25;
+          } else {
+            axe.rotation.x = rest.x;
+            axe.rotation.z = rest.z;
+          }
+        }
+      }
+      if (t.axeCooldown > 0) t.axeCooldown = Math.max(0, t.axeCooldown - dt);
+
+      // ── HARVESTABLE HIT REACTIONS ─────────────────
+      for (const node of t.harvestables) {
+        if (!node.alive) continue;
+        if (node.hitTimer > 0) {
+          node.hitTimer = Math.max(0, node.hitTimer - dt);
+          const shake = node.hitTimer / 0.36;
+          node.mesh.rotation.x = node.baseRotation.x + Math.sin(st.elapsed * 55) * 0.07 * shake;
+          node.mesh.rotation.z = node.baseRotation.z + Math.cos(st.elapsed * 49) * 0.06 * shake;
+        } else {
+          node.mesh.rotation.copy(node.baseRotation);
+        }
+        if (node.kind === 'rock') {
+          const damage = 1 - node.hitsRemaining / node.totalHits;
+          node.mesh.scale.copy(node.baseScale).multiplyScalar(1 - damage * 0.12);
+        }
       }
 
       // ── THIRD-PERSON CAMERA ──────────────────────
@@ -702,6 +779,7 @@ export default function BatmosGame() {
       if (st.hunger <= 0) st.power = Math.max(0, st.power - CFG.POWER_DRAIN_HUNGRY * dt);
       if (st.thirst <= 0) st.power = Math.max(0, st.power - CFG.POWER_DRAIN_THIRSTY * dt);
       if (st.attackFlash > 0) st.attackFlash -= dt;
+      if (st.resourceNoticeTimer > 0) st.resourceNoticeTimer = Math.max(0, st.resourceNoticeTimer - dt);
 
       // ── QUEST: SURVIVE ───────────────────────────
       const sQ = st.quests.find(q => q.id==='survive');
@@ -729,6 +807,24 @@ export default function BatmosGame() {
           const mQ = st.quests.find(q=>q.id==='mate');
           if (mQ && !mQ.done) { mQ.progress=1; mQ.done=true; }
           hint='💚 وجدت شريكاً! أكمل المهام أولاً';
+        }
+      }
+      if (!hint) {
+        let nearestHarvestDistance = Infinity;
+        let nearestHarvest: Harvestable | null = null;
+        for (const node of t.harvestables) {
+          if (!node.alive) continue;
+          const dx = t.playerPos.x - node.pos.x, dz = t.playerPos.z - node.pos.z;
+          const distance = Math.sqrt(dx*dx + dz*dz);
+          if (distance < nearestHarvestDistance) {
+            nearestHarvestDistance = distance;
+            nearestHarvest = node;
+          }
+        }
+        if (nearestHarvest && nearestHarvestDistance < 5.5) {
+          hint = st.axeEquipped
+            ? `🪓 اضغط زر الفأس لضرب ${nearestHarvest.kind==='tree'?'الشجرة':'الصخرة'}`
+            : 'اقترب من شجرة أو صخرة واضغط زر الفأس لحمله';
         }
       }
       setInteraction(hint);
@@ -843,6 +939,66 @@ export default function BatmosGame() {
     }
   }, []);
 
+  // ── AXE EQUIP AND HARVEST ─────────────────────────────
+  const handleAxeAction = useCallback(() => {
+    const t = threeRef.current;
+    const st = stateRef.current;
+    if (!t || st.phase !== 'playing') return;
+    const axe = t.playerMesh?.getObjectByName('player-axe');
+    if (!st.axeEquipped) {
+      st.axeEquipped = true;
+      if (axe) axe.visible = true;
+      st.resourceNotice = 'تم تجهيز الفأس';
+      st.resourceNoticeTimer = 2;
+      setUi({ ...st });
+      return;
+    }
+    if (t.axeCooldown > 0) return;
+    t.axeCooldown = 0.58;
+    t.axeSwingTimer = 0.42;
+
+    let target: Harvestable | null = null;
+    let nearestDistance = Infinity;
+    for (const node of t.harvestables) {
+      if (!node.alive) continue;
+      const dx = t.playerPos.x - node.pos.x, dz = t.playerPos.z - node.pos.z;
+      const distance = dx*dx + dz*dz;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        target = node;
+      }
+    }
+    if (!target || nearestDistance > 5.5*5.5) {
+      st.resourceNotice = 'اقترب أكثر من شجرة أو صخرة لاستخدام الفأس';
+      st.resourceNoticeTimer = 2.2;
+      setUi({ ...st });
+      return;
+    }
+
+    target.hitsRemaining -= 1;
+    target.hitTimer = 0.36;
+    if (target.hitsRemaining <= 0) {
+      target.alive = false;
+      t.scene.remove(target.mesh);
+      if (target.kind === 'tree') {
+        st.wood += 10;
+        st.resourceNotice = 'قطعت الشجرة وحصلت على 10 قطع خشب';
+      } else {
+        st.stone += 10;
+        st.resourceNotice = 'حطمت الصخرة وحصلت على 10 قطع حجر';
+      }
+    } else {
+      const resourceName = target.kind === 'tree' ? 'الشجرة' : 'الصخرة';
+      st.resourceNotice = `ضربة ناجحة! تبقى ${target.hitsRemaining} ضربات على ${resourceName}`;
+    }
+    st.resourceNoticeTimer = 2.4;
+    setUi({ ...st });
+  }, []);
+
+  useEffect(() => {
+    startGame('human', 'male');
+  }, [startGame]);
+
   // ── JUMP HANDLER ─────────────────────────────────────
   const handleJump = useCallback(() => {
     const t = threeRef.current;
@@ -911,6 +1067,7 @@ export default function BatmosGame() {
 
   // ── RESTART ───────────────────────────────────────────
   const restart = useCallback(() => {
+    const gender = stateRef.current.gender;
     if (threeRef.current) {
       cancelAnimationFrame(threeRef.current.animFrame);
       threeRef.current.renderer.dispose();
@@ -925,9 +1082,8 @@ export default function BatmosGame() {
     setIsTouchSprinting(false);
     setShowQuests(false);
     setInteraction('');
-    stateRef.current.phase = 'select';
-    setUi({...stateRef.current, phase:'select'});
-  }, []);
+    startGame('human', gender);
+  }, [startGame]);
 
   // ── CLEANUP ───────────────────────────────────────────
   useEffect(() => {
@@ -954,35 +1110,6 @@ export default function BatmosGame() {
           onTouchEnd={handleCamTouchEnd}
           onTouchCancel={handleCamTouchEnd}
         />
-      )}
-
-      {/* ── CHARACTER SELECTION ─────────────────────── */}
-      {phase === 'select' && (
-        <div className="overlay select-overlay">
-          <div className="select-panel">
-            <div className="select-title">🌿 عالم البرية</div>
-            <div className="select-subtitle">ابدأ رحلة البقاء بشخصية إنسانية</div>
-            <div className="human-character-card">
-              <span className="human-character-icon">{ANIMALS.human.icon}</span>
-              <div className="human-character-copy">
-                <div className="animal-name">مستكشف بشري</div>
-                <div className="animal-desc">{ANIMALS.human.desc}</div>
-              </div>
-              <span className="human-character-badge">الشخصية</span>
-            </div>
-            <div className="gender-row">
-              <span className="gender-label">الجنس:</span>
-              <button className={`gender-btn${selGender==='male'?' active':''}`} onClick={() => setSelGender('male')}>♂ ذكر</button>
-              <button className={`gender-btn${selGender==='female'?' active':''}`} onClick={() => setSelGender('female')}>♀ أنثى</button>
-            </div>
-            <div className="animal-preview-bar">
-              <span>{ANIMALS.human.icon} {ANIMALS.human.nameAr}</span>
-              <span>السرعة: {'▮'.repeat(Math.round(ANIMALS.human.speed/2))}</span>
-              <span>ارتفاع الرؤية: {ANIMALS.human.eyeH}م</span>
-            </div>
-            <button className="btn-start" onClick={() => startGame('human', selGender)}>🌿 ابدأ الرحلة</button>
-          </div>
-        </div>
       )}
 
       {/* ── IN-GAME HUD ──────────────────────────────── */}
@@ -1017,6 +1144,11 @@ export default function BatmosGame() {
 
             {/* Timer — top right */}
             <div className="timer-panel hud-panel">⏱ {Math.floor(ui.elapsed/60)}:{String(Math.floor(ui.elapsed%60)).padStart(2,'0')}</div>
+            <div className="resource-panel hud-panel">
+              <span>🪵 {ui.wood}</span>
+              <span>🪨 {ui.stone}</span>
+            </div>
+            {ui.resourceNoticeTimer > 0 && <div className="resource-notice hud-panel">{ui.resourceNotice}</div>}
 
             {/* Interaction prompt */}
             {interaction && <div className="interact-prompt">{interaction}</div>}
@@ -1029,7 +1161,7 @@ export default function BatmosGame() {
             {ui.thirst < 15 && !ui.hunger && <div className="warn-banner warn-thirst">⚠️ أنت عطشان جداً! ابحث عن ماء</div>}
 
             {/* Controls hint (keyboard) */}
-            <div className="controls-hint">WASD · Shift ركض · Space قفز · F تفاعل · Q مهام</div>
+            <div className="controls-hint">WASD حركة · Shift ركض · Space قفز · F تفاعل · E / زر الفأس تجهيز وضرب · Q مهام</div>
           </div>
 
           {/* ── MINI COMPASS ─────────────────────────── */}
@@ -1071,6 +1203,10 @@ export default function BatmosGame() {
 
           {/* ── ACTION BUTTONS ───────────────────────── */}
           <div className="action-buttons">
+            <button
+              className={`action-btn btn-axe${ui.axeEquipped?' active':''}`}
+              onPointerDown={e => { e.preventDefault(); handleAxeAction(); }}
+            ><span>🪓</span><span>{ui.axeEquipped?'ضرب':'فأس'}</span></button>
             <button
               className={`action-btn btn-sprint${isTouchSprinting?' active':''}`}
               onTouchStart={e => { e.preventDefault(); touchSprintRef.current=true; setIsTouchSprinting(true); }}
