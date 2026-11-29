@@ -65,6 +65,7 @@ interface BotAnimal {
   role: BotRole; animalKey: AnimalKey; gender: Gender;
   hp: number; alive: boolean; state: BotState;
   targetPos: THREE.Vector3; stateTimer: number; attackTimer: number; animT: number;
+  hitTimer: number; stunTimer: number; deathTimer: number; baseScale: number;
 }
 interface FoodNode {
   id: number; mesh: THREE.Mesh; pos: THREE.Vector3;
@@ -567,6 +568,7 @@ export default function BatmosGame() {
         role, animalKey:bKey, gender:bGender, hp:100, alive:true,
         state:'wander', targetPos:new THREE.Vector3(bx,by,bz),
         stateTimer:Math.random()*3, attackTimer:0, animT:Math.random()*10,
+        hitTimer:0, stunTimer:0, deathTimer:0, baseScale:mesh.scale.x,
       };
       bots.push(bot);
       if (role==='mate' && !mateBot) mateBot = bot;
@@ -813,7 +815,10 @@ export default function BatmosGame() {
       // ── INTERACTION HINTS ────────────────────────
       let hint = '';
       for (const f of t.foods) {
-        if (!f.eaten && t.playerPos.distanceTo(f.pos) < CFG.EAT_RANGE) { hint='اضغط زر التفاعل 🍃'; break; }
+        if (!f.eaten && t.playerPos.distanceTo(f.pos) < CFG.EAT_RANGE) {
+          hint=f.kind==='meat'?'🥩 اضغط زر التفاعل لجمع اللحم':'اضغط زر التفاعل 🍃';
+          break;
+        }
       }
       if (!hint) {
         let nearWater = false;
@@ -852,6 +857,21 @@ export default function BatmosGame() {
             : 'اقترب من شجرة أو صخرة واضغط زر الفأس لحمله';
         }
       }
+      if (!hint) {
+        let nearestAnimal: BotAnimal | null = null;
+        let nearestAnimalDistance = Infinity;
+        for (const bot of t.bots) {
+          if (!bot.alive || bot.role==='mate') continue;
+          const dx=t.playerPos.x-bot.pos.x, dz=t.playerPos.z-bot.pos.z;
+          const distance=Math.sqrt(dx*dx+dz*dz);
+          if (distance<nearestAnimalDistance) { nearestAnimal=bot; nearestAnimalDistance=distance; }
+        }
+        if (nearestAnimal && nearestAnimalDistance<5.5) {
+          hint = st.axeEquipped
+            ? `🪓 اضغط زر الفأس لضرب ${ANIMALS[nearestAnimal.animalKey].nameAr}`
+            : 'اقترب من الحيوان وجهّز الفأس لصيده أو الدفاع عن نفسك';
+        }
+      }
       setInteraction(hint);
 
       // ── FOOD RESPAWN ─────────────────────────────
@@ -861,9 +881,31 @@ export default function BatmosGame() {
 
       // ── BOT UPDATE ──────────────────────────────
       for (const bot of t.bots) {
-        if (!bot.alive) continue;
+        if (!bot.alive) {
+          if (bot.deathTimer > 0) {
+            bot.deathTimer = Math.max(0, bot.deathTimer - dt);
+            const fallProgress = 1 - bot.deathTimer / 0.65;
+            bot.mesh.rotation.z = Math.sin(Math.min(1, fallProgress) * Math.PI / 2) * 1.45;
+            if (bot.deathTimer === 0) {
+              const ground = terrainH(bot.pos.x, bot.pos.z);
+              const meatMesh = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.34, 0.48), mat(0xa9362b));
+              meatMesh.position.set(bot.pos.x, ground + 0.22, bot.pos.z);
+              meatMesh.castShadow = true;
+              t.scene.add(meatMesh);
+              const meatId = t.foods.reduce((maxId, food) => Math.max(maxId, food.id), -1) + 1;
+              t.foods.push({
+                id:meatId, mesh:meatMesh, pos:new THREE.Vector3(bot.pos.x, ground, bot.pos.z),
+                kind:'meat', eaten:false, respawn:0,
+              });
+              t.scene.remove(bot.mesh);
+            }
+          }
+          continue;
+        }
         bot.animT += dt; bot.stateTimer -= dt;
         if (bot.attackTimer>0) bot.attackTimer-=dt;
+        if (bot.hitTimer>0) bot.hitTimer=Math.max(0,bot.hitTimer-dt);
+        if (bot.stunTimer>0) bot.stunTimer=Math.max(0,bot.stunTimer-dt);
         const distToPlayer = bot.pos.distanceTo(t.playerPos);
         if (bot.role==='predator') {
           if (bot.state!=='attack' && distToPlayer<CFG.PREDATOR_SIGHT) bot.state=distToPlayer<CFG.PREDATOR_ATTACK_RANGE?'attack':'chase';
@@ -878,7 +920,7 @@ export default function BatmosGame() {
           if (bot.stateTimer<=0) { bot.targetPos.set(bot.pos.x+(Math.random()-0.5)*25,0,bot.pos.z+(Math.random()-0.5)*25); bot.stateTimer=4+Math.random()*4; }
           bot.state='wander';
         }
-        if (bot.state!=='attack' && bot.state!=='idle') {
+        if (bot.stunTimer<=0 && bot.state!=='attack' && bot.state!=='idle') {
           const bSpeed=ANIMALS[bot.animalKey].speed*(bot.state==='flee'?1.3:0.7);
           const dir=bot.targetPos.clone().sub(bot.pos); dir.y=0;
           if (dir.lengthSq()>0.25) { dir.normalize().multiplyScalar(bSpeed*dt); bot.pos.add(dir); }
@@ -889,6 +931,14 @@ export default function BatmosGame() {
         if (bot.state!=='idle') {
           const dir2=bot.targetPos.clone().sub(bot.pos); dir2.y=0;
           if (dir2.lengthSq()>0.1) bot.mesh.rotation.y=Math.atan2(dir2.x,dir2.z);
+        }
+        if (bot.hitTimer > 0) {
+          const hitProgress = 1 - bot.hitTimer / 0.38;
+          bot.mesh.rotation.z = Math.sin(st.elapsed * 42) * 0.18;
+          bot.mesh.scale.setScalar(bot.baseScale * (1 + Math.sin(hitProgress * Math.PI) * 0.12));
+        } else {
+          bot.mesh.rotation.z = 0;
+          bot.mesh.scale.setScalar(bot.baseScale);
         }
         const walkSpeed=bot.state==='wander'?2:4;
         bot.mesh.children.forEach((child,ci) => {
@@ -983,18 +1033,52 @@ export default function BatmosGame() {
     t.axeSwingTimer = 0.42;
 
     let target: Harvestable | null = null;
-    let nearestDistance = Infinity;
+    let nearestHarvestDistance = Infinity;
     for (const node of t.harvestables) {
       if (!node.alive) continue;
       const dx = t.playerPos.x - node.pos.x, dz = t.playerPos.z - node.pos.z;
       const distance = dx*dx + dz*dz;
-      if (distance < nearestDistance) {
-        nearestDistance = distance;
+      if (distance < nearestHarvestDistance) {
+        nearestHarvestDistance = distance;
         target = node;
       }
     }
-    if (!target || nearestDistance > 5.5*5.5) {
-      st.resourceNotice = 'اقترب أكثر من شجرة أو صخرة لاستخدام الفأس';
+
+    let targetAnimal: BotAnimal | null = null;
+    let nearestAnimalDistance = Infinity;
+    for (const bot of t.bots) {
+      if (!bot.alive || bot.role==='mate') continue;
+      const dx=t.playerPos.x-bot.pos.x, dz=t.playerPos.z-bot.pos.z;
+      const distance=dx*dx+dz*dz;
+      if (distance<nearestAnimalDistance) {
+        nearestAnimalDistance=distance;
+        targetAnimal=bot;
+      }
+    }
+
+    const hitRangeSq = 5.5*5.5;
+    if (targetAnimal && nearestAnimalDistance < nearestHarvestDistance && nearestAnimalDistance <= hitRangeSq) {
+      const axeDamage = targetAnimal.role === 'predator' ? 26 : 34;
+      targetAnimal.hp = Math.max(0, targetAnimal.hp - axeDamage);
+      targetAnimal.hitTimer = 0.38;
+      targetAnimal.stunTimer = 0.72;
+      if (targetAnimal.hp <= 0) {
+        targetAnimal.alive = false;
+        targetAnimal.deathTimer = 0.65;
+        targetAnimal.state = 'idle';
+        targetAnimal.attackTimer = 0;
+        st.resourceNotice = `سقط ${ANIMALS[targetAnimal.animalKey].nameAr}، اجمع اللحم بعد لحظات`;
+      } else {
+        const hitsLeft = Math.ceil(targetAnimal.hp / axeDamage);
+        st.resourceNotice = `أصبت ${ANIMALS[targetAnimal.animalKey].nameAr}، تبقى ${hitsLeft} ضربات`;
+      }
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
+
+    if (!target || nearestHarvestDistance > hitRangeSq) {
+      st.resourceNotice = 'اقترب أكثر من شجرة أو صخرة أو حيوان بري';
       st.resourceNoticeTimer = 2.2;
       setUi({ ...st });
       return;
