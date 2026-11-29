@@ -160,8 +160,9 @@ function findBuildingTarget(
   terrain: THREE.Mesh,
   raycaster: THREE.Raycaster,
   blocks: BuildingBlock[],
+  pointer: THREE.Vector2,
 ): BuildingTarget | null {
-  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  raycaster.setFromCamera(pointer, camera);
   const hits = raycaster.intersectObjects([terrain, ...blocks.map(block => block.mesh)], false);
   const hit = hits[0];
   if (!hit) return null;
@@ -410,7 +411,7 @@ export default function BatmosGame() {
   // Touch state
   const touchMoveRef       = useRef({ x:0, y:0 });
   const touchSprintRef     = useRef(false);
-  const camTouchRef        = useRef<{ id:number; lastX:number; lastY:number } | null>(null);
+  const camTouchRef        = useRef<{ id:number; lastX:number; lastY:number; startX:number; startY:number } | null>(null);
   const joystickCenterRef  = useRef<{ id:number; cx:number; cy:number } | null>(null);
   const [joystickKnob, setJoystickKnob] = useState({ x:0, y:0 });
   const [isTouchSprinting, setIsTouchSprinting] = useState(false);
@@ -445,6 +446,7 @@ export default function BatmosGame() {
     buildingBlocks: BuildingBlock[];
     buildingPreview: THREE.Mesh;
     buildRaycaster: THREE.Raycaster;
+    buildPointer: THREE.Vector2;
     buildTarget: BuildingTarget | null;
     axeCooldown: number;
     axeSwingTimer: number;
@@ -738,7 +740,7 @@ export default function BatmosGame() {
       mateBot, mateMarker,
       compassTimer:0,
       harvestables, buildingBlocks, buildingPreview,
-      buildRaycaster:new THREE.Raycaster(), buildTarget:null,
+      buildRaycaster:new THREE.Raycaster(), buildPointer:new THREE.Vector2(0,0), buildTarget:null,
       axeCooldown:0, axeSwingTimer:0,
     };
 
@@ -759,7 +761,14 @@ export default function BatmosGame() {
     };
     const onMouse = (e: MouseEvent) => {
       const t = threeRef.current;
-      if (!t || (!t.pointerLocked && !t.mouseButtonHeld)) return;
+      if (!t) return;
+      if (buildModeRef.current && (e.target as HTMLElement).closest('.cam-drag-zone')) {
+        t.buildPointer.set(
+          (e.clientX / window.innerWidth) * 2 - 1,
+          -(e.clientY / window.innerHeight) * 2 + 1,
+        );
+      }
+      if (!t.pointerLocked && !t.mouseButtonHeld) return;
       t.camYaw -= e.movementX * 0.003;
       t.camPitch = Math.max(-0.2, Math.min(0.72, t.camPitch - e.movementY * 0.003));
     };
@@ -912,7 +921,7 @@ export default function BatmosGame() {
       t.camera.lookAt(new THREE.Vector3(t.playerPos.x, feetY2 + aDef2.eyeH * 0.55, t.playerPos.z));
       if (buildModeRef.current) {
         t.camera.updateMatrixWorld();
-        t.buildTarget = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks);
+        t.buildTarget = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, t.buildPointer);
         if (t.buildTarget) {
           const issue = getBuildingPlacementIssue(
             t.buildTarget, buildMaterialRef.current, t.buildingBlocks, t.harvestables,
@@ -1270,13 +1279,12 @@ export default function BatmosGame() {
     setBuildMaterial(material);
   }, []);
 
-  const placeBuildingBlock = useCallback(() => {
+  const commitBuildingBlock = useCallback((target: BuildingTarget | null) => {
     const t = threeRef.current;
     const st = stateRef.current;
     if (!t || st.phase !== 'playing' || !buildModeRef.current) return;
-    const target = t.buildTarget;
     if (!target) {
-      st.resourceNotice = 'وجّه منتصف الشاشة إلى الأرض أو إلى وجه قطعة بناء';
+      st.resourceNotice = 'انقر على أرض جافة أو على وجه قطعة بناء';
       st.resourceNoticeTimer = 2;
       setUi({ ...st });
       return;
@@ -1317,6 +1325,24 @@ export default function BatmosGame() {
     st.resourceNoticeTimer = 1.8;
     setUi({ ...st });
   }, []);
+
+  const placeBuildingBlock = useCallback(() => {
+    commitBuildingBlock(threeRef.current?.buildTarget ?? null);
+  }, [commitBuildingBlock]);
+
+  const placeBuildingBlockAt = useCallback((clientX: number, clientY: number) => {
+    const t = threeRef.current;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!t || !rect || rect.width === 0 || rect.height === 0) return;
+    const pointer = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    t.buildPointer.copy(pointer);
+    t.camera.updateMatrixWorld();
+    const target = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, pointer);
+    commitBuildingBlock(target);
+  }, [commitBuildingBlock]);
 
   useEffect(() => {
     startGame('human', 'male');
@@ -1364,7 +1390,17 @@ export default function BatmosGame() {
     e.preventDefault();
     if (camTouchRef.current) return;
     const touch=e.changedTouches[0];
-    camTouchRef.current={id:touch.identifier,lastX:touch.clientX,lastY:touch.clientY};
+    camTouchRef.current={
+      id:touch.identifier,lastX:touch.clientX,lastY:touch.clientY,
+      startX:touch.clientX,startY:touch.clientY,
+    };
+    const t=threeRef.current, rect=canvasRef.current?.getBoundingClientRect();
+    if (buildModeRef.current && t && rect) {
+      t.buildPointer.set(
+        ((touch.clientX - rect.left) / rect.width) * 2 - 1,
+        -((touch.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+    }
   }, []);
   const handleCamTouchMove = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
@@ -1376,6 +1412,15 @@ export default function BatmosGame() {
       const t=threeRef.current;
       t.camYaw-=dx*0.006;
       t.camPitch=Math.max(-0.2,Math.min(0.72,t.camPitch-dy*0.006));
+      if (buildModeRef.current) {
+        const rect=canvasRef.current?.getBoundingClientRect();
+        if (rect) {
+          t.buildPointer.set(
+            ((touch.clientX - rect.left) / rect.width) * 2 - 1,
+            -((touch.clientY - rect.top) / rect.height) * 2 + 1,
+          );
+        }
+      }
       camTouchRef.current.lastX=touch.clientX; camTouchRef.current.lastY=touch.clientY;
       break;
     }
@@ -1384,9 +1429,18 @@ export default function BatmosGame() {
     e.preventDefault();
     if (!camTouchRef.current) return;
     for (let i=0;i<e.changedTouches.length;i++) {
-      if (e.changedTouches[i].identifier===camTouchRef.current.id) { camTouchRef.current=null; break; }
+      const touch=e.changedTouches[i];
+      const gesture=camTouchRef.current;
+      if (touch.identifier===gesture.id) {
+        const dx=touch.clientX-gesture.startX, dy=touch.clientY-gesture.startY;
+        if (e.type==='touchend' && buildModeRef.current && dx*dx+dy*dy<=64) {
+          placeBuildingBlockAt(touch.clientX,touch.clientY);
+        }
+        camTouchRef.current=null;
+        break;
+      }
     }
-  }, []);
+  }, [placeBuildingBlockAt]);
 
   // ── RESTART ───────────────────────────────────────────
   const restart = useCallback(() => {
@@ -1427,11 +1481,14 @@ export default function BatmosGame() {
       {/* ── CAMERA DRAG ZONE (full screen, under HUD) ── */}
       {phase === 'playing' && (
         <div
-          className="cam-drag-zone"
+          className={`cam-drag-zone${buildMode?' build-aim':''}`}
           onTouchStart={handleCamTouchStart}
           onTouchMove={handleCamTouchMove}
           onTouchEnd={handleCamTouchEnd}
           onTouchCancel={handleCamTouchEnd}
+          onClick={e => {
+            if (buildModeRef.current) placeBuildingBlockAt(e.clientX, e.clientY);
+          }}
           onMouseDown={e => {
             if (e.button !== 0) return;
             const t = threeRef.current;
@@ -1495,7 +1552,7 @@ export default function BatmosGame() {
             {ui.thirst < 15 && !ui.hunger && <div className="warn-banner warn-thirst">⚠️ أنت عطشان جداً! ابحث عن ماء</div>}
 
             {/* Controls hint (keyboard) */}
-            <div className="controls-hint">WASD حركة · انقر واسحب لتوجيه الكاميرا · B بناء · G وضع القطعة · F تفاعل · E فأس · Q مهام</div>
+            <div className="controls-hint">WASD حركة · اسحب لتوجيه الكاميرا · B بناء · انقر/المس لوضع القطعة · F تفاعل · E فأس · Q مهام</div>
           </div>
 
           {/* ── MINI COMPASS ─────────────────────────── */}
@@ -1567,7 +1624,6 @@ export default function BatmosGame() {
 
           {buildMode && (
             <>
-              <div className="crosshair-dot"/>
               <div className="build-panel hud-panel">
                 <div className="build-panel-title">
                   <strong>🏠 وضع البناء</strong>
@@ -1587,7 +1643,7 @@ export default function BatmosGame() {
                     onPointerDown={e => { e.preventDefault(); selectBuildMaterial('wood'); }}
                   >🪵 سقف خشبي</button>
                 </div>
-                <p>وجّه منتصف الشاشة للمكان؛ الأخضر صالح والأحمر غير صالح. كل قطعة تخصم وحدة عند نجاحها. اترك فتحة بعرض خانة وارتفاع خانتين للدخول.</p>
+                <p>انقر على المكان المطلوب؛ الأخضر صالح والأحمر غير صالح. كل قطعة تخصم وحدة عند نجاحها. اترك فتحة بعرض خانة وارتفاع خانتين للدخول.</p>
                 <div className="build-panel-actions">
                   <button className="build-place" onPointerDown={e => { e.preventDefault(); placeBuildingBlock(); }}>
                     ضع القطعة <kbd>G</kbd>

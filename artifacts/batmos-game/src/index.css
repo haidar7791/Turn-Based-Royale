@@ -185,6 +185,7 @@ canvas#game-canvas {
   pointer-events: all;
   touch-action: none;
 }
+.cam-drag-zone.build-aim { cursor: crosshair; }
 
 /* ═══════════════════════════════════════════
    VIRTUAL JOYSTICK
@@ -293,7 +294,6 @@ canvas#game-canvas {
 .build-panel-actions .build-place { background: rgba(55,139,79,0.65); border-color: rgba(120,227,154,0.6); }
 .build-panel-actions .build-cancel { background: rgba(160,70,60,0.26); }
 .build-panel kbd { padding: 1px 4px; border-radius: 3px; background: rgba(0,0,0,0.28); font: inherit; }
-.crosshair-dot { z-index: 12; }
 
 /* ═══════════════════════════════════════════
    MINI COMPASS
