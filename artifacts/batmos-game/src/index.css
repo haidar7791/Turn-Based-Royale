@@ -156,19 +156,6 @@ canvas#game-canvas {
   transition: opacity 0.1s;
 }
 
-/* Warning banners */
-.warn-banner {
-  position: absolute;
-  bottom: 80px; left: 50%; transform: translateX(-50%);
-  border-radius: 8px; padding: 8px 24px;
-  font-size: 14px; font-weight: bold;
-  animation: pulse-warn 0.9s infinite;
-  pointer-events: none;
-}
-@keyframes pulse-warn { 0%,100%{opacity:1;} 50%{opacity:0.45;} }
-.warn-hunger { background: rgba(180,80,0,0.3); border: 2px solid #ff8800; color: #ffaa44; }
-.warn-thirst { background: rgba(0,80,180,0.3); border: 2px solid #4488ff; color: #88aaff; }
-
 /* Controls hint */
 .controls-hint {
   position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
@@ -257,6 +244,7 @@ canvas#game-canvas {
 .btn-axe.active { background: rgba(142,91,34,0.76); border-color: #f4c36a; box-shadow: 0 0 12px rgba(244,195,106,0.45); }
 .btn-build { border-color: rgba(116,205,143,0.75); }
 .btn-build.active { background: rgba(40,115,68,0.78); border-color: #78e39a; box-shadow: 0 0 12px rgba(120,227,154,0.4); }
+.btn-meat { border-color: rgba(225,95,78,0.8); }
 .btn-quest   { border-color: rgba(200,200,220,0.40); font-size: 16px; }
 
 .build-panel {

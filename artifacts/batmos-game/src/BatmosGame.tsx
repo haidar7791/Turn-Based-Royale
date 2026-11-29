@@ -35,10 +35,6 @@ const CFG = {
   FOOD_COUNT: 50,
   WATER_LEVEL: 1.4,
   BOT_COUNT: 14,
-  HUNGER_DRAIN: 1.0,
-  THIRST_DRAIN: 1.3,
-  POWER_DRAIN_HUNGRY: 2.5,
-  POWER_DRAIN_THIRSTY: 3.0,
   PREDATOR_SIGHT: 55,
   PREDATOR_ATTACK_RANGE: 3.5,
   PREDATOR_ATK_DMG: 18,
@@ -47,11 +43,8 @@ const CFG = {
   MATE_INTERACT_DIST: 4.5,
   EAT_RANGE: 3.0,
   WATER_DRINK_RANGE: 6.0,
-  EAT_HUNGER: 40,
   EAT_POWER: 10,
-  DRINK_THIRST: 50,
   DRINK_POWER: 5,
-  MATING_POWER_BONUS: 25,
   QUEST_SURVIVE_SEC: 45,
   JUMP_FORCE: 6,
   GRAVITY: -18,
@@ -69,17 +62,17 @@ interface BotAnimal {
 }
 interface FoodNode {
   id: number; mesh: THREE.Mesh; pos: THREE.Vector3;
-  kind: 'grass' | 'meat' | 'berry'; eaten: boolean; respawn: number;
+  kind: 'grass' | 'meat' | 'berry'; eaten: boolean; respawn: number; respawnable: boolean;
 }
 interface QuestStep {
   id: string; textAr: string; target: number; progress: number; done: boolean;
 }
 interface SurvivalState {
-  power: number; hunger: number; thirst: number;
+  power: number;
   phase: GamePhase; animal: AnimalKey; gender: Gender;
   surviveTimer: number; quests: QuestStep[]; allQuestsDone: boolean;
   mateFound: boolean; elapsed: number; attackFlash: number;
-  wood: number; stone: number; axeEquipped: boolean;
+  wood: number; stone: number; meat: number; axeEquipped: boolean;
   resourceNotice: string; resourceNoticeTimer: number;
 }
 interface Harvestable {
@@ -394,10 +387,10 @@ function makeQuests(animal: AnimalKey): QuestStep[] {
 export default function BatmosGame() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef  = useRef<SurvivalState>({
-    power:100, hunger:100, thirst:100,
+    power:100,
     phase:'booting', animal:'human', gender:'male',
     surviveTimer:0, quests:[], allQuestsDone:false, mateFound:false,
-    elapsed:0, attackFlash:0, wood:0, stone:0, axeEquipped:false,
+    elapsed:0, attackFlash:0, wood:0, stone:0, meat:0, axeEquipped:false,
     resourceNotice:'', resourceNoticeTimer:0,
   });
   const [ui, setUi]           = useState<SurvivalState>(stateRef.current);
@@ -471,10 +464,10 @@ export default function BatmosGame() {
     const S = CFG.MAP_SIZE;
     const quests = makeQuests(animal);
     stateRef.current = {
-      power:100, hunger:100, thirst:100,
+      power:100,
       phase:'playing', animal, gender,
       surviveTimer:0, quests, allQuestsDone:false, mateFound:false,
-      elapsed:0, attackFlash:0, wood:0, stone:0, axeEquipped:false,
+      elapsed:0, attackFlash:0, wood:0, stone:0, meat:0, axeEquipped:false,
       resourceNotice:'', resourceNoticeTimer:0,
     };
     setUi({ ...stateRef.current });
@@ -658,7 +651,7 @@ export default function BatmosGame() {
       else if (kind==='meat')  fMesh = new THREE.Mesh(new THREE.BoxGeometry(0.6,0.3,0.6), mat(0xaa3322));
       else                     fMesh = new THREE.Mesh(new THREE.SphereGeometry(0.3,7,5), mat(0x8b44aa));
       fMesh.position.set(fx, fy+0.15, fz); fMesh.castShadow = true; scene.add(fMesh);
-      foods.push({ id:i, mesh:fMesh, pos:new THREE.Vector3(fx,fy,fz), kind, eaten:false, respawn:0 });
+      foods.push({ id:i, mesh:fMesh, pos:new THREE.Vector3(fx,fy,fz), kind, eaten:false, respawn:0, respawnable:true });
     }
 
     // ── BOT ANIMALS ──────────────────────────────────
@@ -750,6 +743,7 @@ export default function BatmosGame() {
       threeRef.current!.keys[e.code] = down;
       if (down && e.code === 'KeyQ') setShowQuests(v => !v);
       if (down && e.code === 'KeyF') handleInteract();
+      if (down && e.code === 'KeyR') handleEatMeat();
       if (down && e.code === 'KeyB' && !e.repeat) { e.preventDefault(); toggleBuildMode(); }
       if (down && e.code === 'KeyG' && !e.repeat && buildModeRef.current) { e.preventDefault(); placeBuildingBlock(); }
       if (down && e.code === 'Escape' && buildModeRef.current) toggleBuildMode(false);
@@ -953,11 +947,6 @@ export default function BatmosGame() {
         t.mateMarker.visible = false;
       }
 
-      // ── SURVIVAL DRAIN ───────────────────────────
-      st.hunger = Math.max(0, st.hunger - CFG.HUNGER_DRAIN * dt);
-      st.thirst = Math.max(0, st.thirst - CFG.THIRST_DRAIN * dt);
-      if (st.hunger <= 0) st.power = Math.max(0, st.power - CFG.POWER_DRAIN_HUNGRY * dt);
-      if (st.thirst <= 0) st.power = Math.max(0, st.power - CFG.POWER_DRAIN_THIRSTY * dt);
       if (st.attackFlash > 0) st.attackFlash -= dt;
       if (st.resourceNoticeTimer > 0) st.resourceNoticeTimer = Math.max(0, st.resourceNoticeTimer - dt);
 
@@ -967,12 +956,16 @@ export default function BatmosGame() {
 
       // ── INTERACTION HINTS ────────────────────────
       let hint = '';
+      let nearbyMeat = false;
+      let nearbyFood = false;
       for (const f of t.foods) {
         if (!f.eaten && t.playerPos.distanceTo(f.pos) < CFG.EAT_RANGE) {
-          hint=f.kind==='meat'?'🥩 اضغط زر التفاعل لجمع اللحم':'اضغط زر التفاعل 🍃';
-          break;
+          if (f.kind==='meat') nearbyMeat=true;
+          else nearbyFood=true;
         }
       }
+      if (nearbyMeat) hint='🥩 اضغط زر التفاعل لجمع اللحم';
+      else if (nearbyFood) hint='اضغط زر التفاعل 🍃';
       if (!hint) {
         let nearWater = false;
         const cgY = terrainH(t.playerPos.x, t.playerPos.z);
@@ -981,7 +974,7 @@ export default function BatmosGame() {
           const ang=(a2/8)*Math.PI*2;
           if (terrainH(t.playerPos.x+Math.cos(ang)*CFG.WATER_DRINK_RANGE, t.playerPos.z+Math.sin(ang)*CFG.WATER_DRINK_RANGE) < CFG.WATER_LEVEL+0.3) nearWater=true;
         }
-        if (nearWater) hint='اضغط زر التفاعل 💧';
+        if (nearWater) hint='اضغط زر التفاعل للشرب واستعادة القوة 💧';
       }
       if (!hint && t.mateBot && t.mateBot.alive && st.allQuestsDone) {
         if (t.playerPos.distanceTo(t.mateBot.pos) < CFG.MATE_INTERACT_DIST+1) hint='اضغط زر التفاعل 💚';
@@ -1025,11 +1018,15 @@ export default function BatmosGame() {
             : 'اقترب من الحيوان وجهّز الفأس لصيده أو الدفاع عن نفسك';
         }
       }
+      if (!hint && st.meat > 0 && st.power < 100) hint='🥩 لديك لحم في المخزون؛ اضغط زر الأكل لاستعادة القوة';
       setInteraction(hint);
 
       // ── FOOD RESPAWN ─────────────────────────────
       for (const f of t.foods) {
-        if (f.eaten) { f.respawn-=dt; if (f.respawn<=0) { f.eaten=false; f.mesh.visible=true; } }
+        if (f.eaten && f.respawnable) {
+          f.respawn-=dt;
+          if (f.respawn<=0) { f.eaten=false; f.mesh.visible=true; }
+        }
       }
 
       // ── BOT UPDATE ──────────────────────────────
@@ -1048,7 +1045,7 @@ export default function BatmosGame() {
               const meatId = t.foods.reduce((maxId, food) => Math.max(maxId, food.id), -1) + 1;
               t.foods.push({
                 id:meatId, mesh:meatMesh, pos:new THREE.Vector3(bot.pos.x, ground, bot.pos.z),
-                kind:'meat', eaten:false, respawn:0,
+                kind:'meat', eaten:false, respawn:0, respawnable:false,
               });
               t.scene.remove(bot.mesh);
             }
@@ -1145,26 +1142,56 @@ export default function BatmosGame() {
     const t = threeRef.current;
     const st = stateRef.current;
     if (!t || st.phase !== 'playing') return;
-    for (const f of t.foods) {
-      if (f.eaten) continue;
-      if (t.playerPos.distanceTo(f.pos) < CFG.EAT_RANGE) {
-        f.eaten=true; f.mesh.visible=false; f.respawn=25+Math.random()*15;
-        st.hunger=Math.min(100,st.hunger+CFG.EAT_HUNGER); st.power=Math.min(100,st.power+CFG.EAT_POWER);
-        const eQ=st.quests.find(q=>q.id==='eat'); if (eQ&&!eQ.done) { eQ.progress=Math.min(eQ.target,eQ.progress+1); if (eQ.progress>=eQ.target) eQ.done=true; }
-        setUi({...st}); return;
-      }
+    const isNearby = (food: FoodNode) => !food.eaten && t.playerPos.distanceTo(food.pos) < CFG.EAT_RANGE;
+    const food = t.foods.find(item => item.kind==='meat' && isNearby(item))
+      ?? t.foods.find(item => item.kind!=='meat' && isNearby(item));
+    if (food) {
+      food.eaten=true;
+      food.mesh.visible=false;
+      food.respawn=food.respawnable?25+Math.random()*15:0;
+      if (food.kind==='meat') {
+        st.meat += 1;
+        st.resourceNotice = 'جمعت قطعة لحم؛ يمكنك تناولها من المخزون';
+        st.resourceNoticeTimer = 2.4;
+        setUi({...st});
+        return;
+    }
+      st.power=Math.min(100,st.power+CFG.EAT_POWER);
+      const eQ=st.quests.find(q=>q.id==='eat'); if (eQ&&!eQ.done) { eQ.progress=Math.min(eQ.target,eQ.progress+1); if (eQ.progress>=eQ.target) eQ.done=true; }
+      setUi({...st}); return;
     }
     const curGY=terrainH(t.playerPos.x,t.playerPos.z);
     let nearWater=curGY<CFG.WATER_LEVEL+1.5;
     if (!nearWater) for (let a=0;a<8;a++) { const ang=(a/8)*Math.PI*2; if (terrainH(t.playerPos.x+Math.cos(ang)*CFG.WATER_DRINK_RANGE,t.playerPos.z+Math.sin(ang)*CFG.WATER_DRINK_RANGE)<CFG.WATER_LEVEL+0.3) { nearWater=true; break; } }
     if (nearWater) {
-      st.thirst=Math.min(100,st.thirst+CFG.DRINK_THIRST); st.power=Math.min(100,st.power+CFG.DRINK_POWER);
+      st.power=Math.min(100,st.power+CFG.DRINK_POWER);
       const dQ=st.quests.find(q=>q.id==='drink'); if (dQ&&!dQ.done) { dQ.progress=Math.min(dQ.target,dQ.progress+1); if (dQ.progress>=dQ.target) dQ.done=true; }
       setUi({...st}); return;
     }
     if (t.mateBot&&t.mateBot.alive&&st.allQuestsDone) {
-      if (t.playerPos.distanceTo(t.mateBot.pos)<CFG.MATE_INTERACT_DIST+1) { st.power=Math.min(100,st.power+CFG.MATING_POWER_BONUS); st.phase='mated'; setUi({...st}); }
+      if (t.playerPos.distanceTo(t.mateBot.pos)<CFG.MATE_INTERACT_DIST+1) { st.phase='mated'; setUi({...st}); }
     }
+  }, []);
+
+  const handleEatMeat = useCallback(() => {
+    const st = stateRef.current;
+    if (st.phase !== 'playing') return;
+    if (st.meat < 1) {
+      st.resourceNotice = 'لا يوجد لحم في المخزون';
+      st.resourceNoticeTimer = 2;
+      setUi({...st});
+      return;
+    }
+    st.meat -= 1;
+    st.power = Math.min(100, st.power + CFG.EAT_POWER);
+    const eQ=st.quests.find(q=>q.id==='eat');
+    if (eQ && !eQ.done) {
+      eQ.progress=Math.min(eQ.target,eQ.progress+1);
+      if (eQ.progress>=eQ.target) eQ.done=true;
+    }
+    st.resourceNotice = `تناولت قطعة لحم واستعدت ${CFG.EAT_POWER}% قوة`;
+    st.resourceNoticeTimer = 2.4;
+    setUi({...st});
   }, []);
 
   // ── AXE EQUIP AND HARVEST ─────────────────────────────
@@ -1507,23 +1534,13 @@ export default function BatmosGame() {
       {phase === 'playing' && (
         <>
           <div className="hud">
-            {/* Survival bars — top left */}
+            {/* Power only — top left */}
             <div className="survival-panel hud-panel">
               <div className="animal-id">{aDef.icon} {aDef.nameAr} — {ui.gender==='male'?'♂':'♀'}</div>
               <div className="bar-row">
                 <span className="bar-label-txt">❤️ القوة</span>
                 <div className="bar-track"><div className="bar-fill bar-power" style={{ width:`${ui.power}%`, background:ui.power<25?'#ff3333':ui.power<50?'#ffaa00':'#44dd44' }}/></div>
                 <span className="bar-val">{Math.round(ui.power)}%</span>
-              </div>
-              <div className="bar-row">
-                <span className="bar-label-txt">🍖 الجوع</span>
-                <div className="bar-track"><div className="bar-fill" style={{ width:`${ui.hunger}%`, background:ui.hunger<20?'#ff6600':'#c8a030' }}/></div>
-                <span className="bar-val">{Math.round(ui.hunger)}%</span>
-              </div>
-              <div className="bar-row">
-                <span className="bar-label-txt">💧 العطش</span>
-                <div className="bar-track"><div className="bar-fill" style={{ width:`${ui.thirst}%`, background:ui.thirst<20?'#ff6600':'#3399dd' }}/></div>
-                <span className="bar-val">{Math.round(ui.thirst)}%</span>
               </div>
             </div>
 
@@ -1538,6 +1555,7 @@ export default function BatmosGame() {
             <div className="resource-panel hud-panel">
               <span>🪵 {ui.wood}</span>
               <span>🪨 {ui.stone}</span>
+              <span>🥩 {ui.meat}</span>
             </div>
             {ui.resourceNoticeTimer > 0 && <div className="resource-notice hud-panel">{ui.resourceNotice}</div>}
 
@@ -1547,12 +1565,8 @@ export default function BatmosGame() {
             {/* Attack flash */}
             {ui.attackFlash > 0 && <div className="attack-vignette" style={{ opacity:ui.attackFlash*3 }}/>}
 
-            {/* Warnings */}
-            {ui.hunger < 15 && <div className="warn-banner warn-hunger">⚠️ أنت جائع جداً! ابحث عن غذاء</div>}
-            {ui.thirst < 15 && !ui.hunger && <div className="warn-banner warn-thirst">⚠️ أنت عطشان جداً! ابحث عن ماء</div>}
-
             {/* Controls hint (keyboard) */}
-            <div className="controls-hint">WASD حركة · اسحب لتوجيه الكاميرا · B بناء · انقر/المس لوضع القطعة · F تفاعل · E فأس · Q مهام</div>
+            <div className="controls-hint">WASD حركة · Shift ركض · Space قفز · اسحب الكاميرا · B بناء · E فأس · F تفاعل/شرب · R تناول اللحم · Q مهام</div>
           </div>
 
           {/* ── MINI COMPASS ─────────────────────────── */}
@@ -1616,6 +1630,10 @@ export default function BatmosGame() {
               className="action-btn btn-interact"
               onTouchStart={e => { e.preventDefault(); handleInteract(); }}
             ><span>🖐️</span><span>تفاعل</span></button>
+            <button
+              className="action-btn btn-meat"
+              onPointerDown={e => { e.preventDefault(); handleEatMeat(); }}
+            ><span>🍖</span><span>أكل</span></button>
             <button
               className="action-btn btn-quest"
               onPointerDown={() => setShowQuests(v => !v)}
@@ -1697,7 +1715,7 @@ export default function BatmosGame() {
           <div className="mated-emoji">💚</div>
           <div className="overlay-title" style={{ color:'#44ff88' }}>تكوّنت الأسرة!</div>
           <div className="overlay-sub">لقد وجدت شريقك وكوّنتم أسرة في عالم البرية</div>
-          <div className="mated-bonus">+{CFG.MATING_POWER_BONUS}% قوة 🎉</div>
+          <div className="mated-bonus">✅ اكتملت مهام البقاء!</div>
           <div className="overlay-stats">
             <div>🐾 حيوانك: {aDef.nameAr} ({ui.gender==='male'?'ذكر':'أنثى'})</div>
             <div>⏱ الوقت: {Math.floor(ui.elapsed/60)}:{String(Math.floor(ui.elapsed%60)).padStart(2,'0')}</div>
