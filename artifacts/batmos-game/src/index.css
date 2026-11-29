@@ -254,7 +254,46 @@ canvas#game-canvas {
 .btn-interact { border-color: rgba(80,220,120,0.65); }
 .btn-axe { border-color: rgba(225,180,95,0.8); }
 .btn-axe.active { background: rgba(142,91,34,0.76); border-color: #f4c36a; box-shadow: 0 0 12px rgba(244,195,106,0.45); }
+.btn-build { border-color: rgba(116,205,143,0.75); }
+.btn-build.active { background: rgba(40,115,68,0.78); border-color: #78e39a; box-shadow: 0 0 12px rgba(120,227,154,0.4); }
 .btn-quest   { border-color: rgba(200,200,220,0.40); font-size: 16px; }
+
+.build-panel {
+  position: absolute;
+  left: 12px;
+  bottom: 130px;
+  z-index: 40;
+  width: min(280px, calc(100vw - 100px));
+  padding: 12px;
+  background: rgba(6, 12, 8, 0.94);
+  border: 1px solid rgba(120,227,154,0.55);
+  border-radius: 12px;
+  color: #f2f4ee;
+  font-size: 12px;
+  pointer-events: all;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+}
+.build-panel-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; font-size: 14px; }
+.build-stock { display: flex; justify-content: space-between; gap: 8px; color: #e2e8da; margin-bottom: 9px; }
+.build-materials { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.build-materials button,
+.build-panel-actions button {
+  border: 1px solid rgba(255,255,255,0.22);
+  border-radius: 7px;
+  padding: 8px 7px;
+  background: rgba(255,255,255,0.07);
+  color: #f4f4ee;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.build-materials button.selected { border-color: #7fe29b; background: rgba(60,150,82,0.28); }
+.build-panel p { margin: 9px 0; color: #c7d1c4; line-height: 1.45; }
+.build-panel-actions { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 7px; }
+.build-panel-actions .build-place { background: rgba(55,139,79,0.65); border-color: rgba(120,227,154,0.6); }
+.build-panel-actions .build-cancel { background: rgba(160,70,60,0.26); }
+.build-panel kbd { padding: 1px 4px; border-radius: 3px; background: rgba(0,0,0,0.28); font: inherit; }
+.crosshair-dot { z-index: 12; }
 
 /* ═══════════════════════════════════════════
    MINI COMPASS
