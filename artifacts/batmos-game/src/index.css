@@ -236,8 +236,6 @@ canvas#game-canvas {
 .action-btn span:last-child { font-size: 9px; opacity: 0.85; }
 .action-btn:active { transform: scale(0.92); }
 
-.btn-sprint { border-color: rgba(255,200,60,0.65); }
-.btn-sprint.active { background: rgba(220,140,0,0.60); border-color: #ffcc00; box-shadow: 0 0 12px rgba(255,200,0,0.5); }
 .btn-jump    { border-color: rgba(100,190,255,0.65); }
 .btn-interact { border-color: rgba(80,220,120,0.65); }
 .btn-axe { border-color: rgba(225,180,95,0.8); }
@@ -278,9 +276,10 @@ canvas#game-canvas {
 }
 .build-materials button.selected { border-color: #7fe29b; background: rgba(60,150,82,0.28); }
 .build-panel p { margin: 9px 0; color: #c7d1c4; line-height: 1.45; }
-.build-panel-actions { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 7px; }
+.build-panel-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 .build-panel-actions .build-place { background: rgba(55,139,79,0.65); border-color: rgba(120,227,154,0.6); }
-.build-panel-actions .build-cancel { background: rgba(160,70,60,0.26); }
+.build-panel-actions .build-demolish { background: rgba(153,53,45,0.38); border-color: rgba(238,112,91,0.65); }
+.build-panel-actions .build-demolish.selected { background: rgba(194,57,44,0.75); border-color: #ff9b82; box-shadow: 0 0 10px rgba(238,85,70,0.35); }
 .build-panel kbd { padding: 1px 4px; border-radius: 3px; background: rgba(0,0,0,0.28); font: inherit; }
 
 /* ═══════════════════════════════════════════

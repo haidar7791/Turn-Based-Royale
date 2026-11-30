@@ -82,12 +82,20 @@ interface Harvestable {
   baseRotation: THREE.Euler; baseScale: THREE.Vector3;
 }
 type BuildingMaterial = 'stone' | 'wood';
+type BuildingAction = 'place' | 'demolish';
+const ROOF_SIZE = 4;
+const ROOF_THICKNESS = 0.14;
+const ROOF_WOOD_COST = ROOF_SIZE * ROOF_SIZE;
 interface BuildingTarget {
   gridX: number; gridZ: number; level: number;
   x: number; y: number; z: number;
 }
 interface BuildingBlock extends BuildingTarget {
   id: number; material: BuildingMaterial; mesh: THREE.Mesh;
+  sizeX: number; sizeY: number; sizeZ: number;
+}
+interface BuildingDebris {
+  mesh: THREE.Mesh; velocity: THREE.Vector3; life: number;
 }
 
 // ══════════════════════════════════════════════════════════
@@ -100,6 +108,20 @@ function terrainH(x: number, z: number): number {
     noise2D(x / 55, z / 55) * 0.10 +
     noise2D(x / 24, z / 24) * 0.025
   ) * CFG.TERRAIN_H;
+}
+
+function normalizeBuildingTarget(target: BuildingTarget, material: BuildingMaterial): BuildingTarget {
+  if (material !== 'wood') return target;
+  const gridX = Math.round(target.gridX / ROOF_SIZE) * ROOF_SIZE;
+  const gridZ = Math.round(target.gridZ / ROOF_SIZE) * ROOF_SIZE;
+  return {
+    ...target,
+    gridX,
+    gridZ,
+    x:gridX,
+    z:gridZ,
+    y:terrainH(gridX, gridZ) + target.level + ROOF_THICKNESS / 2,
+  };
 }
 
 const PLAYER_COLLISION_RADIUS = 0.4;
@@ -115,10 +137,11 @@ function isBlockedByHarvestable(x: number, z: number, harvestables: Harvestable[
 function isBlockedByBuilding(x: number, z: number, feetY: number, blocks: BuildingBlock[]): boolean {
   const playerTop = feetY + 1.9;
   return blocks.some(block => {
-    const blockBottom = block.y - 0.5, blockTop = block.y + 0.5;
+    const halfX = block.sizeX / 2, halfY = block.sizeY / 2, halfZ = block.sizeZ / 2;
+    const blockBottom = block.y - halfY, blockTop = block.y + halfY;
     if (playerTop <= blockBottom || feetY >= blockTop) return false;
-    const closestX = Math.max(block.x - 0.5, Math.min(x, block.x + 0.5));
-    const closestZ = Math.max(block.z - 0.5, Math.min(z, block.z + 0.5));
+    const closestX = Math.max(block.x - halfX, Math.min(x, block.x + halfX));
+    const closestZ = Math.max(block.z - halfZ, Math.min(z, block.z + halfZ));
     const dx = x - closestX, dz = z - closestZ;
     return dx*dx + dz*dz < PLAYER_COLLISION_RADIUS*PLAYER_COLLISION_RADIUS;
   });
@@ -172,7 +195,13 @@ function findBuildingTarget(
     gridZ = block.gridZ;
     level = block.level;
     const normal = hit.face.normal.clone().transformDirection(block.mesh.matrixWorld);
-    if (Math.abs(normal.y) > 0.5) level += normal.y > 0 ? 1 : -1;
+    if (Math.abs(normal.y) > 0.5) {
+      level += normal.y > 0 ? 1 : -1;
+      if (block.sizeX > 1 || block.sizeZ > 1) {
+        gridX = Math.round(hit.point.x);
+        gridZ = Math.round(hit.point.z);
+      }
+    }
     else if (Math.abs(normal.x) >= Math.abs(normal.z)) gridX += Math.sign(normal.x);
     else gridZ += Math.sign(normal.z);
   }
@@ -193,25 +222,64 @@ function getBuildingPlacementIssue(
   if (Math.abs(target.x) > CFG.MAP_SIZE / 2 - 5 || Math.abs(target.z) > CFG.MAP_SIZE / 2 - 5) {
     return 'اقترب من داخل حدود العالم';
   }
-  if (terrainH(target.x, target.z) < CFG.WATER_LEVEL + 0.5) return 'اختر أرضاً جافة للبناء';
+  const sizeX = material === 'wood' ? ROOF_SIZE : 1;
+  const sizeZ = material === 'wood' ? ROOF_SIZE : 1;
+  const sizeY = material === 'wood' ? ROOF_THICKNESS : 1;
+  for (const xOffset of [-sizeX / 2 + 0.05, sizeX / 2 - 0.05]) {
+    for (const zOffset of [-sizeZ / 2 + 0.05, sizeZ / 2 - 0.05]) {
+      const sampleX = target.x + xOffset, sampleZ = target.z + zOffset;
+      if (Math.abs(sampleX) > CFG.MAP_SIZE / 2 - 5 || Math.abs(sampleZ) > CFG.MAP_SIZE / 2 - 5) {
+        return 'اقترب من داخل حدود العالم';
+      }
+      if (terrainH(sampleX, sampleZ) < CFG.WATER_LEVEL + 0.5) return 'اختر أرضاً جافة للبناء';
+    }
+  }
   if (material === 'wood' && target.level < 2) return 'ارفع الجدار بطبقتين أولاً لوضع السقف الخشبي';
   if (Math.hypot(target.x - playerPos.x, target.z - playerPos.z) > 8) return 'اقترب أكثر من مكان البناء';
-  if (blocks.some(block => block.gridX === target.gridX && block.gridZ === target.gridZ && block.level === target.level)) {
+  const targetBottom = target.y - sizeY / 2;
+  const targetTop = target.y + sizeY / 2;
+  if (blocks.some(block => {
+    const overlapsFootprint =
+      Math.abs(block.x - target.x) < (block.sizeX + sizeX) / 2 - 0.01 &&
+      Math.abs(block.z - target.z) < (block.sizeZ + sizeZ) / 2 - 0.01;
+    const overlapsHeight =
+      targetBottom < block.y + block.sizeY / 2 - 0.01 &&
+      targetTop > block.y - block.sizeY / 2 + 0.01;
+    return overlapsFootprint && overlapsHeight;
+  })) {
     return 'هذه الخانة مشغولة بقطعة أخرى';
   }
-  if (isBlockedByHarvestable(target.x, target.z, harvestables)) return 'اختر مكاناً خالياً من الأشجار والصخور';
+  if (harvestables.some(node =>
+    node.alive &&
+    Math.abs(node.pos.x - target.x) < sizeX / 2 + node.collisionRadius &&
+    Math.abs(node.pos.z - target.z) < sizeZ / 2 + node.collisionRadius
+  )) {
+    return 'اختر مكاناً خالياً من الأشجار والصخور';
+  }
 
   const playerFeet = playerPos.y - ANIMALS.human.eyeH;
   const playerTop = playerFeet + 1.9;
-  if (playerTop > target.y - 0.5 && playerFeet < target.y + 0.5) {
-    const closestX = Math.max(target.x - 0.5, Math.min(playerPos.x, target.x + 0.5));
-    const closestZ = Math.max(target.z - 0.5, Math.min(playerPos.z, target.z + 0.5));
+  if (playerTop > targetBottom && playerFeet < targetTop) {
+    const closestX = Math.max(target.x - sizeX / 2, Math.min(playerPos.x, target.x + sizeX / 2));
+    const closestZ = Math.max(target.z - sizeZ / 2, Math.min(playerPos.z, target.z + sizeZ / 2));
     const dx = playerPos.x - closestX, dz = playerPos.z - closestZ;
     if (dx*dx + dz*dz < PLAYER_COLLISION_RADIUS*PLAYER_COLLISION_RADIUS) return 'تحرك قليلاً قبل وضع القطعة';
   }
   if (material === 'stone' && stone < 1) return 'لا يوجد حجر كافٍ؛ اجمع الحجر أولاً';
-  if (material === 'wood' && wood < 1) return 'لا يوجد خشب كافٍ؛ اجمع الخشب أولاً';
+  if (material === 'wood' && wood < ROOF_WOOD_COST) return `تحتاج ${ROOF_WOOD_COST} قطعة خشب للسقف الكبير`;
   return null;
+}
+
+function findBuildingBlockAt(
+  camera: THREE.Camera,
+  raycaster: THREE.Raycaster,
+  blocks: BuildingBlock[],
+  pointer: THREE.Vector2,
+): BuildingBlock | null {
+  if (blocks.length === 0) return null;
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObjects(blocks.map(block => block.mesh), false)[0];
+  return hit ? blocks.find(block => block.mesh === hit.object) ?? null : null;
 }
 
 // Camera-relative bearing: 0 = straight ahead, positive = right
@@ -398,16 +466,17 @@ export default function BatmosGame() {
   const [showQuests, setShowQuests]   = useState(false);
   const [buildMode, setBuildMode] = useState(false);
   const [buildMaterial, setBuildMaterial] = useState<BuildingMaterial>('stone');
+  const [buildAction, setBuildAction] = useState<BuildingAction>('place');
   const buildModeRef = useRef(false);
   const buildMaterialRef = useRef<BuildingMaterial>('stone');
+  const buildActionRef = useRef<BuildingAction>('place');
 
   // Touch state
   const touchMoveRef       = useRef({ x:0, y:0 });
-  const touchSprintRef     = useRef(false);
   const camTouchRef        = useRef<{ id:number; lastX:number; lastY:number; startX:number; startY:number } | null>(null);
   const joystickCenterRef  = useRef<{ id:number; cx:number; cy:number } | null>(null);
+  const lastBuildTouchAtRef = useRef(0);
   const [joystickKnob, setJoystickKnob] = useState({ x:0, y:0 });
-  const [isTouchSprinting, setIsTouchSprinting] = useState(false);
   const [compassData, setCompassData] = useState<{
     foodAngle:number|null; waterAngle:number|null; mateAngle:number|null;
   }>({ foodAngle:null, waterAngle:null, mateAngle:null });
@@ -437,8 +506,12 @@ export default function BatmosGame() {
     compassTimer: number;
     harvestables: Harvestable[];
     buildingBlocks: BuildingBlock[];
+    buildingDebris: BuildingDebris[];
+    highlightedBuildingBlock: BuildingBlock | null;
+    fadedBuildingBlocks: Set<BuildingBlock>;
     buildingPreview: THREE.Mesh;
     buildRaycaster: THREE.Raycaster;
+    cameraOcclusionRaycaster: THREE.Raycaster;
     buildPointer: THREE.Vector2;
     buildTarget: BuildingTarget | null;
     axeCooldown: number;
@@ -473,8 +546,10 @@ export default function BatmosGame() {
     setUi({ ...stateRef.current });
     buildModeRef.current = false;
     buildMaterialRef.current = 'stone';
+    buildActionRef.current = 'place';
     setBuildMode(false);
     setBuildMaterial('stone');
+    setBuildAction('place');
 
     // ── THREE SETUP ──────────────────────────────────
     const renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
@@ -582,6 +657,7 @@ export default function BatmosGame() {
         color:0x86d88b, transparent:true, opacity:0.48, depthWrite:false,
       }),
     );
+    const cameraOcclusionRaycaster = new THREE.Raycaster();
     buildingPreview.visible = false;
     buildingPreview.castShadow = false;
     buildingPreview.receiveShadow = false;
@@ -732,8 +808,11 @@ export default function BatmosGame() {
       pointerLocked:false,
       mateBot, mateMarker,
       compassTimer:0,
-      harvestables, buildingBlocks, buildingPreview,
+      harvestables, buildingBlocks, buildingDebris:[],
+      highlightedBuildingBlock:null, fadedBuildingBlocks:new Set(),
+      buildingPreview,
       buildRaycaster:new THREE.Raycaster(), buildPointer:new THREE.Vector2(0,0), buildTarget:null,
+      cameraOcclusionRaycaster,
       axeCooldown:0, axeSwingTimer:0,
     };
 
@@ -745,7 +824,11 @@ export default function BatmosGame() {
       if (down && e.code === 'KeyF') handleInteract();
       if (down && e.code === 'KeyR') handleEatMeat();
       if (down && e.code === 'KeyB' && !e.repeat) { e.preventDefault(); toggleBuildMode(); }
-      if (down && e.code === 'KeyG' && !e.repeat && buildModeRef.current) { e.preventDefault(); placeBuildingBlock(); }
+      if (down && e.code === 'KeyG' && !e.repeat && buildModeRef.current) {
+        e.preventDefault();
+        if (buildActionRef.current === 'demolish') performBuildingActionAtPointer(threeRef.current!.buildPointer.clone());
+        else placeBuildingBlock();
+      }
       if (down && e.code === 'Escape' && buildModeRef.current) toggleBuildMode(false);
       if (down && e.code === 'KeyE' && !buildModeRef.current) handleAxeAction();
       if (down && e.code === 'Space') {
@@ -798,7 +881,9 @@ export default function BatmosGame() {
       const aDef2 = ANIMALS[st.animal];
 
       // ── PLAYER MOVEMENT ──────────────────────────
-      const isRun = t.keys['ShiftLeft'] || t.keys['ShiftRight'] || touchSprintRef.current;
+      const tj = touchMoveRef.current;
+      const joystickRunning = tj.y <= -0.82;
+      const isRun = t.keys['ShiftLeft'] || t.keys['ShiftRight'] || joystickRunning;
       const speed = isRun ? aDef2.runSpeed : aDef2.speed;
       const forward = new THREE.Vector3(-Math.sin(t.camYaw), 0, -Math.cos(t.camYaw));
       const right   = new THREE.Vector3( Math.cos(t.camYaw), 0, -Math.sin(t.camYaw));
@@ -811,7 +896,6 @@ export default function BatmosGame() {
       if (t.keys['KeyD'] || t.keys['ArrowRight']) move.add(right);
 
       // Touch joystick: up = forward, right = strafe
-      const tj = touchMoveRef.current;
       if (Math.abs(tj.x) > 0.08 || Math.abs(tj.y) > 0.08) {
         move.addScaledVector(forward, -tj.y);
         move.addScaledVector(right, tj.x);
@@ -913,24 +997,113 @@ export default function BatmosGame() {
       if (t.camera.position.y < camGround + 0.5) t.camera.position.y = camGround + 0.5;
       // Look at animal's body center
       t.camera.lookAt(new THREE.Vector3(t.playerPos.x, feetY2 + aDef2.eyeH * 0.55, t.playerPos.z));
+      t.camera.updateMatrixWorld();
       if (buildModeRef.current) {
-        t.camera.updateMatrixWorld();
-        t.buildTarget = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, t.buildPointer);
-        if (t.buildTarget) {
-          const issue = getBuildingPlacementIssue(
-            t.buildTarget, buildMaterialRef.current, t.buildingBlocks, t.harvestables,
-            t.playerPos, st.wood, st.stone,
-          );
-          t.buildingPreview.position.set(t.buildTarget.x, t.buildTarget.y, t.buildTarget.z);
-          const previewMaterial = t.buildingPreview.material as THREE.MeshStandardMaterial;
-          previewMaterial.color.setHex(issue ? 0xd85c54 : buildMaterialRef.current === 'stone' ? 0xc4c8c5 : 0xc18b50);
-          t.buildingPreview.visible = true;
+        if (buildActionRef.current === 'place') {
+          const rawTarget = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, t.buildPointer);
+          t.buildTarget = rawTarget ? normalizeBuildingTarget(rawTarget, buildMaterialRef.current) : null;
+          if (t.buildTarget) {
+            const issue = getBuildingPlacementIssue(
+              t.buildTarget, buildMaterialRef.current, t.buildingBlocks, t.harvestables,
+              t.playerPos, st.wood, st.stone,
+            );
+            const isRoof = buildMaterialRef.current === 'wood';
+            t.buildingPreview.scale.set(isRoof ? ROOF_SIZE : 1, isRoof ? ROOF_THICKNESS : 1, isRoof ? ROOF_SIZE : 1);
+            t.buildingPreview.position.set(t.buildTarget.x, t.buildTarget.y, t.buildTarget.z);
+            const previewMaterial = t.buildingPreview.material as THREE.MeshStandardMaterial;
+            previewMaterial.color.setHex(issue ? 0xd85c54 : isRoof ? 0xc18b50 : 0xc4c8c5);
+            t.buildingPreview.visible = true;
+          } else {
+            t.buildingPreview.visible = false;
+          }
+          if (t.highlightedBuildingBlock) {
+            const previousMaterial = t.highlightedBuildingBlock.mesh.material as THREE.MeshStandardMaterial;
+            previousMaterial.emissive.setHex(0x000000);
+            previousMaterial.emissiveIntensity = 1;
+            t.highlightedBuildingBlock = null;
+          }
         } else {
+          t.buildTarget = null;
           t.buildingPreview.visible = false;
+          const hoveredBlock = findBuildingBlockAt(t.camera, t.buildRaycaster, t.buildingBlocks, t.buildPointer);
+          if (hoveredBlock !== t.highlightedBuildingBlock) {
+            if (t.highlightedBuildingBlock) {
+              const previousMaterial = t.highlightedBuildingBlock.mesh.material as THREE.MeshStandardMaterial;
+              previousMaterial.emissive.setHex(0x000000);
+              previousMaterial.emissiveIntensity = 1;
+            }
+            if (hoveredBlock) {
+              const hoveredMaterial = hoveredBlock.mesh.material as THREE.MeshStandardMaterial;
+              hoveredMaterial.emissive.setHex(0xa72a1e);
+              hoveredMaterial.emissiveIntensity = 0.8;
+            }
+            t.highlightedBuildingBlock = hoveredBlock;
+          }
         }
       } else {
         t.buildTarget = null;
         t.buildingPreview.visible = false;
+        if (t.highlightedBuildingBlock) {
+          const previousMaterial = t.highlightedBuildingBlock.mesh.material as THREE.MeshStandardMaterial;
+          previousMaterial.emissive.setHex(0x000000);
+          previousMaterial.emissiveIntensity = 1;
+          t.highlightedBuildingBlock = null;
+        }
+      }
+
+      // Fade nearby building pieces that block the third-person view of the player.
+      const playerLookAt = new THREE.Vector3(t.playerPos.x, feetY2 + aDef2.eyeH * 0.55, t.playerPos.z);
+      const cameraToPlayer = playerLookAt.clone().sub(t.camera.position);
+      const cameraDistance = cameraToPlayer.length();
+      const fadedBlocks = new Set<BuildingBlock>();
+      if (cameraDistance > 0.001 && t.buildingBlocks.length) {
+        t.cameraOcclusionRaycaster.set(t.camera.position, cameraToPlayer.normalize());
+        t.cameraOcclusionRaycaster.far = cameraDistance;
+        for (const hit of t.cameraOcclusionRaycaster.intersectObjects(t.buildingBlocks.map(block => block.mesh), false)) {
+          const block = t.buildingBlocks.find(item => item.mesh === hit.object);
+          if (block) fadedBlocks.add(block);
+        }
+        for (const block of t.buildingBlocks) {
+          if (
+            Math.abs(t.camera.position.x - block.x) <= block.sizeX / 2 &&
+            Math.abs(t.camera.position.y - block.y) <= block.sizeY / 2 &&
+            Math.abs(t.camera.position.z - block.z) <= block.sizeZ / 2
+          ) fadedBlocks.add(block);
+        }
+      }
+      for (const block of t.fadedBuildingBlocks) {
+        if (fadedBlocks.has(block)) continue;
+        const material = block.mesh.material as THREE.MeshStandardMaterial;
+        material.transparent = false;
+        material.opacity = 1;
+        material.depthWrite = true;
+        material.needsUpdate = true;
+      }
+      for (const block of fadedBlocks) {
+        if (t.fadedBuildingBlocks.has(block)) continue;
+        const material = block.mesh.material as THREE.MeshStandardMaterial;
+        material.transparent = true;
+        material.opacity = 0.2;
+        material.depthWrite = false;
+        material.needsUpdate = true;
+      }
+      t.fadedBuildingBlocks = fadedBlocks;
+
+      // Briefly scatter small fragments when a built piece is dismantled.
+      for (let i = t.buildingDebris.length - 1; i >= 0; i--) {
+        const debris = t.buildingDebris[i];
+        debris.life -= dt;
+        debris.velocity.y -= 9 * dt;
+        debris.mesh.position.addScaledVector(debris.velocity, dt);
+        debris.mesh.rotation.x += dt * 4;
+        debris.mesh.rotation.z += dt * 3;
+        debris.mesh.scale.setScalar(Math.max(0.02, debris.life / 0.7));
+        if (debris.life <= 0) {
+          t.scene.remove(debris.mesh);
+          debris.mesh.geometry.dispose();
+          (debris.mesh.material as THREE.Material).dispose();
+          t.buildingDebris.splice(i, 1);
+        }
       }
 
       // ── MATE MARKER ──────────────────────────────
@@ -1288,6 +1461,10 @@ export default function BatmosGame() {
     const next = typeof force === 'boolean' ? force : !buildModeRef.current;
     buildModeRef.current = next;
     setBuildMode(next);
+    if (!next) {
+      buildActionRef.current = 'place';
+      setBuildAction('place');
+    }
     const t = threeRef.current;
     if (!next && t) {
       t.buildTarget = null;
@@ -1295,7 +1472,7 @@ export default function BatmosGame() {
     }
     if (next) {
       const st = stateRef.current;
-      st.resourceNotice = 'وجّه منتصف الشاشة إلى الأرض أو إلى حافة قطعة بناء';
+      st.resourceNotice = 'اختر البناء أو الهدم، ثم انقر على المكان المطلوب';
       st.resourceNoticeTimer = 2.5;
       setUi({ ...st });
     }
@@ -1304,6 +1481,17 @@ export default function BatmosGame() {
   const selectBuildMaterial = useCallback((material: BuildingMaterial) => {
     buildMaterialRef.current = material;
     setBuildMaterial(material);
+  }, []);
+
+  const selectBuildAction = useCallback((action: BuildingAction) => {
+    buildActionRef.current = action;
+    setBuildAction(action);
+    const st = stateRef.current;
+    st.resourceNotice = action === 'demolish'
+      ? 'انقر على القطعة المحددة بالأحمر لهدمها واستعادة موادها'
+      : 'انقر على المكان المطلوب لوضع القطعة';
+    st.resourceNoticeTimer = 2.4;
+    setUi({ ...st });
   }, []);
 
   const commitBuildingBlock = useCallback((target: BuildingTarget | null) => {
@@ -1318,6 +1506,7 @@ export default function BatmosGame() {
     }
 
     const material = buildMaterialRef.current;
+    target = normalizeBuildingTarget(target, material);
     const issue = getBuildingPlacementIssue(
       target, material, t.buildingBlocks, t.harvestables, t.playerPos, st.wood, st.stone,
     );
@@ -1328,8 +1517,12 @@ export default function BatmosGame() {
       return;
     }
 
+    const isRoof = material === 'wood';
+    const sizeX = isRoof ? ROOF_SIZE : 1;
+    const sizeY = isRoof ? ROOF_THICKNESS : 1;
+    const sizeZ = isRoof ? ROOF_SIZE : 1;
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.BoxGeometry(sizeX, sizeY, sizeZ),
       mat(material === 'stone' ? 0x85877f : 0x8b592f),
     );
     mesh.position.set(target.x, target.y, target.z);
@@ -1341,13 +1534,16 @@ export default function BatmosGame() {
       id:t.buildingBlocks.length,
       material,
       mesh,
+      sizeX,
+      sizeY,
+      sizeZ,
     });
     if (material === 'stone') {
       st.stone -= 1;
       st.resourceNotice = 'وضعت مكعباً حجرياً للجدار';
     } else {
-      st.wood -= 1;
-      st.resourceNotice = 'وضعت قطعة خشبية للسقف';
+      st.wood -= ROOF_WOOD_COST;
+      st.resourceNotice = 'وضعت سقفاً خشبياً عريضاً بقياس 4 × 4';
     }
     st.resourceNoticeTimer = 1.8;
     setUi({ ...st });
@@ -1357,19 +1553,92 @@ export default function BatmosGame() {
     commitBuildingBlock(threeRef.current?.buildTarget ?? null);
   }, [commitBuildingBlock]);
 
-  const placeBuildingBlockAt = useCallback((clientX: number, clientY: number) => {
+  const demolishBuildingBlockAtPointer = useCallback((pointer: THREE.Vector2) => {
     const t = threeRef.current;
+    const st = stateRef.current;
+    if (!t || st.phase !== 'playing' || !buildModeRef.current) return;
+    t.camera.updateMatrixWorld();
+    const block = findBuildingBlockAt(t.camera, t.buildRaycaster, t.buildingBlocks, pointer);
+    if (!block) {
+      st.resourceNotice = 'وجّه المؤشر إلى قطعة حجر أو سقف لهدمها';
+      st.resourceNoticeTimer = 2;
+      setUi({ ...st });
+      return;
+    }
+    if (Math.hypot(block.x - t.playerPos.x, block.z - t.playerPos.z) > 8) {
+      st.resourceNotice = 'اقترب أكثر من القطعة قبل هدمها';
+      st.resourceNoticeTimer = 2;
+      setUi({ ...st });
+      return;
+    }
+
+    const blockIndex = t.buildingBlocks.indexOf(block);
+    if (blockIndex >= 0) t.buildingBlocks.splice(blockIndex, 1);
+    if (t.highlightedBuildingBlock === block) t.highlightedBuildingBlock = null;
+    t.fadedBuildingBlocks.delete(block);
+    const blockMaterial = block.mesh.material as THREE.MeshStandardMaterial;
+    blockMaterial.transparent = false;
+    blockMaterial.opacity = 1;
+    blockMaterial.depthWrite = true;
+    blockMaterial.emissive.setHex(0x000000);
+    t.scene.remove(block.mesh);
+    block.mesh.geometry.dispose();
+    blockMaterial.dispose();
+
+    const fragmentCount = block.material === 'wood' ? 10 : 6;
+    const fragmentColor = block.material === 'wood' ? 0x9a683b : 0x9a9d91;
+    for (let i = 0; i < fragmentCount; i++) {
+      const size = 0.12 + Math.random() * 0.1;
+      const fragment = new THREE.Mesh(
+        new THREE.BoxGeometry(size, size, size),
+        new THREE.MeshStandardMaterial({ color:fragmentColor, roughness:0.9 }),
+      );
+      fragment.position.set(
+        block.x + (Math.random() - 0.5) * block.sizeX * 0.7,
+        block.y + (Math.random() - 0.5) * block.sizeY,
+        block.z + (Math.random() - 0.5) * block.sizeZ * 0.7,
+      );
+      fragment.castShadow = true;
+      t.scene.add(fragment);
+      t.buildingDebris.push({
+        mesh:fragment,
+        velocity:new THREE.Vector3((Math.random() - 0.5) * 4, 1.5 + Math.random() * 3, (Math.random() - 0.5) * 4),
+        life:0.7,
+      });
+    }
+
+    if (block.material === 'stone') {
+      st.stone += 1;
+      st.resourceNotice = 'هدمت المكعب الحجري واستعدت قطعة حجر';
+    } else {
+      st.wood += ROOF_WOOD_COST;
+      st.resourceNotice = `هدمت السقف واستعدت ${ROOF_WOOD_COST} قطعة خشب`;
+    }
+    st.resourceNoticeTimer = 2.4;
+    setUi({ ...st });
+  }, []);
+
+  const performBuildingActionAtPointer = useCallback((pointer: THREE.Vector2) => {
+    const t = threeRef.current;
+    if (!t || !buildModeRef.current) return;
+    t.buildPointer.copy(pointer);
+    if (buildActionRef.current === 'demolish') {
+      demolishBuildingBlockAtPointer(pointer);
+      return;
+    }
+    t.camera.updateMatrixWorld();
+    const rawTarget = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, pointer);
+    commitBuildingBlock(rawTarget ? normalizeBuildingTarget(rawTarget, buildMaterialRef.current) : null);
+  }, [commitBuildingBlock, demolishBuildingBlockAtPointer]);
+
+  const performBuildingActionAt = useCallback((clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
-    if (!t || !rect || rect.width === 0 || rect.height === 0) return;
-    const pointer = new THREE.Vector2(
+    if (!rect || rect.width === 0 || rect.height === 0) return;
+    performBuildingActionAtPointer(new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    t.buildPointer.copy(pointer);
-    t.camera.updateMatrixWorld();
-    const target = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, pointer);
-    commitBuildingBlock(target);
-  }, [commitBuildingBlock]);
+    ));
+  }, [performBuildingActionAtPointer]);
 
   useEffect(() => {
     startGame('human', 'male');
@@ -1461,13 +1730,14 @@ export default function BatmosGame() {
       if (touch.identifier===gesture.id) {
         const dx=touch.clientX-gesture.startX, dy=touch.clientY-gesture.startY;
         if (e.type==='touchend' && buildModeRef.current && dx*dx+dy*dy<=64) {
-          placeBuildingBlockAt(touch.clientX,touch.clientY);
+          lastBuildTouchAtRef.current = Date.now();
+          performBuildingActionAt(touch.clientX,touch.clientY);
         }
         camTouchRef.current=null;
         break;
       }
     }
-  }, [placeBuildingBlockAt]);
+  }, [performBuildingActionAt]);
 
   // ── RESTART ───────────────────────────────────────────
   const restart = useCallback(() => {
@@ -1479,11 +1749,10 @@ export default function BatmosGame() {
       threeRef.current = null;
     }
     touchMoveRef.current = {x:0,y:0};
-    touchSprintRef.current = false;
     camTouchRef.current = null;
     joystickCenterRef.current = null;
+    lastBuildTouchAtRef.current = 0;
     setJoystickKnob({x:0,y:0});
-    setIsTouchSprinting(false);
     setShowQuests(false);
     setInteraction('');
     startGame('human', gender);
@@ -1514,7 +1783,9 @@ export default function BatmosGame() {
           onTouchEnd={handleCamTouchEnd}
           onTouchCancel={handleCamTouchEnd}
           onClick={e => {
-            if (buildModeRef.current) placeBuildingBlockAt(e.clientX, e.clientY);
+            if (buildModeRef.current && Date.now() - lastBuildTouchAtRef.current > 500) {
+              performBuildingActionAt(e.clientX, e.clientY);
+            }
           }}
           onMouseDown={e => {
             if (e.button !== 0) return;
@@ -1566,7 +1837,7 @@ export default function BatmosGame() {
             {ui.attackFlash > 0 && <div className="attack-vignette" style={{ opacity:ui.attackFlash*3 }}/>}
 
             {/* Controls hint (keyboard) */}
-            <div className="controls-hint">WASD حركة · Shift ركض · Space قفز · اسحب الكاميرا · B بناء · E فأس · F تفاعل/شرب · R تناول اللحم · Q مهام</div>
+            <div className="controls-hint">WASD حركة · Shift أو دفع العصا للأعلى للركض · Space قفز · اسحب الكاميرا · B بناء · E فأس · F تفاعل/شرب · R تناول اللحم · Q مهام</div>
           </div>
 
           {/* ── MINI COMPASS ─────────────────────────── */}
@@ -1617,12 +1888,6 @@ export default function BatmosGame() {
               onPointerDown={e => { e.preventDefault(); handleAxeAction(); }}
             ><span>🪓</span><span>{ui.axeEquipped?'ضرب':'فأس'}</span></button>
             <button
-              className={`action-btn btn-sprint${isTouchSprinting?' active':''}`}
-              onTouchStart={e => { e.preventDefault(); touchSprintRef.current=true; setIsTouchSprinting(true); }}
-              onTouchEnd={e => { e.preventDefault(); touchSprintRef.current=false; setIsTouchSprinting(false); }}
-              onTouchCancel={e => { e.preventDefault(); touchSprintRef.current=false; setIsTouchSprinting(false); }}
-            ><span>🏃</span><span>ركض</span></button>
-            <button
               className="action-btn btn-jump"
               onTouchStart={e => { e.preventDefault(); handleJump(); }}
             ><span>⬆️</span><span>قفز</span></button>
@@ -1661,13 +1926,30 @@ export default function BatmosGame() {
                     onPointerDown={e => { e.preventDefault(); selectBuildMaterial('wood'); }}
                   >🪵 سقف خشبي</button>
                 </div>
-                <p>انقر على المكان المطلوب؛ الأخضر صالح والأحمر غير صالح. كل قطعة تخصم وحدة عند نجاحها. اترك فتحة بعرض خانة وارتفاع خانتين للدخول.</p>
+                <p>
+                  {buildAction === 'place'
+                    ? `انقر لوضع القطعة؛ السقف الخشبي بقياس 4 × 4 ويستهلك ${ROOF_WOOD_COST} خشباً. اترك فتحة للدخول.`
+                    : 'انقر على القطعة المظللة بالأحمر لهدمها واستعادة موادها.'}
+                </p>
                 <div className="build-panel-actions">
-                  <button className="build-place" onPointerDown={e => { e.preventDefault(); placeBuildingBlock(); }}>
-                    ضع القطعة <kbd>G</kbd>
+                  <button
+                    className="build-place"
+                    onPointerDown={e => {
+                      e.preventDefault();
+                      if (buildActionRef.current === 'place') placeBuildingBlock();
+                      else selectBuildAction('place');
+                    }}
+                  >
+                    {buildAction === 'place' ? <>ضع القطعة <kbd>G</kbd></> : 'عودة للبناء'}
                   </button>
-                  <button className="build-cancel" onPointerDown={e => { e.preventDefault(); toggleBuildMode(false); }}>
-                    إلغاء <kbd>Esc</kbd>
+                  <button
+                    className={`build-demolish${buildAction === 'demolish' ? ' selected' : ''}`}
+                    onPointerDown={e => {
+                      e.preventDefault();
+                      selectBuildAction(buildActionRef.current === 'demolish' ? 'place' : 'demolish');
+                    }}
+                  >
+                    {buildAction === 'demolish' ? '🛠 هدم القطعة المحددة' : '🛠 هدم قطعة'}
                   </button>
                 </div>
               </div>
