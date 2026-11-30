@@ -239,6 +239,10 @@ function getBuildingPlacementIssue(
   const targetBottom = target.y - sizeY / 2;
   const targetTop = target.y + sizeY / 2;
   if (blocks.some(block => {
+    // A second wall layer is the support for the roof, not an occupied roof slot.
+    if (material === 'wood' && block.material === 'stone' && block.level === target.level - 1) {
+      return false;
+    }
     const overlapsFootprint =
       Math.abs(block.x - target.x) < (block.sizeX + sizeX) / 2 - 0.01 &&
       Math.abs(block.z - target.z) < (block.sizeZ + sizeZ) / 2 - 0.01;
