@@ -87,12 +87,38 @@ canvas#game-canvas {
 @keyframes pulse-green { 0%,100%{opacity:1;} 50%{opacity:0.5;} }
 
 .resource-panel {
-  position: absolute; top: 12px; right: 12px;
-  display: flex; align-items: center; gap: 12px;
-  color: #fff; font-size: 13px; font-weight: 700;
+  position: absolute;
+  top: 28px;
+  right: 12px;
+  width: min(590px, calc(100vw - 24px));
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 7px 8px;
+  z-index: 16;
 }
+.resource-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px 2px;
+  color: #f5f2e8;
+  border-radius: 5px;
+  white-space: nowrap;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.resource-chip b { color: #e3e3d6; font-size: 9px; font-weight: 600; }
+.resource-chip strong { color: #fff; font-size: 11px; }
+.resource-coins strong { color: #f3d88b; }
 .resource-notice {
-  position: absolute; top: 62px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: 106px; left: 50%; transform: translateX(-50%);
   max-width: min(420px, 70vw);
   color: #eaffdc; text-align: center; font-size: 13px;
   border-color: rgba(130,220,140,0.55);
@@ -238,6 +264,48 @@ canvas#game-canvas {
 .btn-build.active { background: rgba(40,115,68,0.78); border-color: #78e39a; box-shadow: 0 0 12px rgba(120,227,154,0.4); }
 .btn-meat { border-color: rgba(225,95,78,0.8); }
 .btn-quest   { border-color: rgba(200,200,220,0.40); font-size: 16px; }
+.btn-market { border-color: rgba(226,197,117,0.8); }
+.btn-market.active { background: rgba(115,87,38,0.78); border-color: #f1ce7d; box-shadow: 0 0 12px rgba(241,206,125,0.35); }
+
+.farm-placement-aim { cursor: crosshair; }
+.farm-placement-banner {
+  position: absolute;
+  z-index: 38;
+  top: 152px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(480px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  color: #f3ead5;
+  border-color: rgba(184,220,132,0.52);
+  pointer-events: all;
+}
+.farm-placement-banner strong { color: #c9e59a; white-space: nowrap; }
+.farm-placement-banner span { flex: 1; color: #e1ddce; line-height: 1.4; }
+.farm-placement-banner button {
+  padding: 5px 9px;
+  border: 1px solid rgba(255,255,255,0.3);
+  border-radius: 6px;
+  background: rgba(111,47,38,0.72);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.market-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: rgba(2,5,3,0.46);
+  backdrop-filter: blur(4px);
+  pointer-events: all;
+}
 
 .build-panel {
   position: absolute;
@@ -281,7 +349,7 @@ canvas#game-canvas {
 ═══════════════════════════════════════════ */
 .mini-compass {
   position: absolute;
-  top: 110px; right: 14px;
+  top: 164px; right: 14px;
   width: 74px; height: 74px;
   border-radius: 50%;
   background: rgba(0,0,0,0.52);
@@ -403,3 +471,30 @@ canvas#game-canvas {
   margin-top: 8px;
 }
 .btn-restart:hover { background: rgba(255,255,255,0.18); color: #fff; }
+
+@media (max-width: 640px) {
+  .resource-panel {
+    top: 28px;
+    width: calc(100vw - 24px);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+    padding: 6px 5px;
+  }
+  .resource-chip { gap: 3px; font-size: 9px; }
+  .resource-chip b { font-size: 8px; }
+  .resource-chip strong { font-size: 10px; }
+  .resource-notice { top: 106px; }
+  .mini-compass { top: 170px; }
+  .farm-placement-banner { top: 152px; gap: 7px; padding: 8px 9px; font-size: 10px; }
+  .farm-placement-banner strong { font-size: 10px; }
+  .farm-placement-banner button { padding: 5px 7px; font-size: 10px; }
+}
+
+@media (max-width: 380px) {
+  .resource-panel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .resource-notice { top: 116px; }
+  .farm-placement-banner { top: 163px; align-items: flex-start; flex-wrap: wrap; }
+  .farm-placement-banner span { flex-basis: calc(100% - 80px); }
+}
+
+.mini-compass.farm-placement-active { top: 228px; }

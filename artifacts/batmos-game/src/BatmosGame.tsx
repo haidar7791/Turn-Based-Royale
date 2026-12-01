@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { createNoise2D } from 'simplex-noise';
+import StorePanel, {
+  type FarmKind,
+  type MarketGood,
+  type MarketInventory,
+  type MarketOffer,
+} from './StorePanel';
 
 // ══════════════════════════════════════════════════════════
 //  PLAYABLE CHARACTERS AND ANIMALS
@@ -20,6 +26,54 @@ type Gender = 'male' | 'female';
 type GamePhase = 'booting' | 'playing' | 'dead' | 'mated';
 type BotRole = 'predator' | 'prey' | 'mate' | 'neutral';
 type BotState = 'wander' | 'flee' | 'chase' | 'attack' | 'idle';
+const FARMING_STORAGE_KEY = 'batmos-farming-v1';
+const STARTING_COINS = 120;
+const FARM_HARVEST_RANGE = 5.5;
+const SELL_PRICES: Record<MarketGood, number> = {
+  wood: 3,
+  stone: 2,
+  meat: 8,
+  wheat: 6,
+  corn: 7,
+  onion: 7,
+  apple: 8,
+  orange: 9,
+  lemon: 8,
+};
+
+const MARKET_OFFERS: MarketOffer[] = [
+  { kind: 'wheat', title: 'حقل قمح', category: 'field', price: 30, productionSeconds: 25, yieldGood: 'wheat' },
+  { kind: 'corn', title: 'حقل ذرة', category: 'field', price: 35, productionSeconds: 30, yieldGood: 'corn' },
+  { kind: 'onion', title: 'حقل بصل', category: 'field', price: 28, productionSeconds: 22, yieldGood: 'onion' },
+  { kind: 'apple', title: 'شجرة تفاح', category: 'tree', price: 55, productionSeconds: 45, yieldGood: 'apple' },
+  { kind: 'orange', title: 'شجرة برتقال', category: 'tree', price: 60, productionSeconds: 50, yieldGood: 'orange' },
+  { kind: 'lemon', title: 'شجرة ليمون', category: 'tree', price: 50, productionSeconds: 40, yieldGood: 'lemon' },
+];
+
+const DEFAULT_INVENTORY: MarketInventory = {
+  coins: STARTING_COINS,
+  wood: 0,
+  stone: 0,
+  meat: 0,
+  wheat: 0,
+  corn: 0,
+  onion: 0,
+  apple: 0,
+  orange: 0,
+  lemon: 0,
+};
+
+const GOOD_NAMES: Record<MarketGood, string> = {
+  wood: 'خشب',
+  stone: 'حجر',
+  meat: 'لحم',
+  wheat: 'قمح',
+  corn: 'ذرة',
+  onion: 'بصل',
+  apple: 'تفاح',
+  orange: 'برتقال',
+  lemon: 'ليمون',
+};
 
 // ══════════════════════════════════════════════════════════
 //  CONFIG
@@ -64,12 +118,14 @@ interface FoodNode {
   id: number; mesh: THREE.Mesh; pos: THREE.Vector3;
   kind: 'grass' | 'meat' | 'berry'; eaten: boolean; respawn: number; respawnable: boolean;
 }
-type CollectibleAction = { kind: 'food'; foodId: number };
-type CollectButtonTarget = { x: number; y: number; action: CollectibleAction };
+type CollectibleAction =
+  | { kind: 'food'; foodId: number }
+  | { kind: 'farm'; farmId: number };
+type CollectButtonTarget = { x: number; y: number; action: CollectibleAction; label: string };
 interface QuestStep {
   id: string; textAr: string; target: number; progress: number; done: boolean;
 }
-interface SurvivalState {
+interface SurvivalState extends MarketInventory {
   power: number;
   phase: GamePhase; animal: AnimalKey; gender: Gender;
   surviveTimer: number; quests: QuestStep[]; allQuestsDone: boolean;
@@ -77,6 +133,18 @@ interface SurvivalState {
   wood: number; stone: number; meat: number; axeEquipped: boolean;
   resourceNotice: string; resourceNoticeTimer: number;
 }
+interface FarmPlot {
+  id: number;
+  kind: FarmKind;
+  mesh: THREE.Group;
+  pos: THREE.Vector3;
+  readyAt: number;
+  productionSeconds: number;
+  ripe: boolean;
+}
+interface FarmPlacementTarget { x: number; y: number; z: number }
+interface SavedFarm { id: number; kind: FarmKind; x: number; z: number; readyAt: number }
+interface SavedEconomy { inventory: MarketInventory; farms: SavedFarm[] }
 interface Harvestable {
   id: number; mesh: THREE.Object3D; pos: THREE.Vector3;
   kind: 'tree' | 'rock'; hitsRemaining: number; totalHits: number;
@@ -288,6 +356,49 @@ function findBuildingBlockAt(
   return hit ? blocks.find(block => block.mesh === hit.object) ?? null : null;
 }
 
+function getFarmPlacementIssue(
+  kind: FarmKind,
+  target: FarmPlacementTarget,
+  farms: FarmPlot[],
+  blocks: BuildingBlock[],
+  harvestables: Harvestable[],
+): string | null {
+  const footprint = kind === 'apple' || kind === 'orange' || kind === 'lemon' ? 1.45 : 1.5;
+  if (
+    Math.abs(target.x) > CFG.MAP_SIZE / 2 - footprint - 2 ||
+    Math.abs(target.z) > CFG.MAP_SIZE / 2 - footprint - 2
+  ) return 'اختر مكاناً داخل حدود العالم';
+
+  const corners = [
+    [-footprint, -footprint],
+    [-footprint, footprint],
+    [footprint, -footprint],
+    [footprint, footprint],
+  ];
+  const heights = [terrainH(target.x, target.z)];
+  for (const [offsetX, offsetZ] of corners) {
+    const height = terrainH(target.x + offsetX, target.z + offsetZ);
+    if (height < CFG.WATER_LEVEL + 0.65) return 'اختر أرضاً جافة بعيدة عن الماء';
+    heights.push(height);
+  }
+  if (Math.max(...heights) - Math.min(...heights) > 1.8) return 'اختر أرضاً أكثر استواءً';
+
+  if (harvestables.some(node =>
+    node.alive &&
+    Math.hypot(node.pos.x - target.x, node.pos.z - target.z) < footprint + node.collisionRadius + 0.35
+  )) return 'اختر مكاناً خالياً من الأشجار والصخور';
+
+  if (blocks.some(block =>
+    Math.abs(block.x - target.x) < (block.sizeX / 2) + footprint &&
+    Math.abs(block.z - target.z) < (block.sizeZ / 2) + footprint
+  )) return 'المكان قريب من بناء آخر';
+
+  if (farms.some(farm => Math.hypot(farm.pos.x - target.x, farm.pos.z - target.z) < 3.8)) {
+    return 'اترك مساحة صغيرة بين الغراس';
+  }
+  return null;
+}
+
 // Camera-relative bearing: 0 = straight ahead, positive = right
 function getBearing(fromX: number, fromZ: number, toX: number, toZ: number, camYaw: number): number {
   const dx = toX - fromX, dz = toZ - fromZ;
@@ -301,6 +412,145 @@ function getBearing(fromX: number, fromZ: number, toX: number, toZ: number, camY
 // ══════════════════════════════════════════════════════════
 function mat(hex: number, rough = 0.85, metal = 0): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: metal });
+}
+
+function readSavedEconomy(): SavedEconomy {
+  const fallback: SavedEconomy = { inventory: { ...DEFAULT_INVENTORY }, farms: [] };
+  try {
+    const raw = window.localStorage.getItem(FARMING_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as { version?: number; inventory?: Partial<MarketInventory>; farms?: unknown[] };
+    if (parsed.version !== 1 || !parsed.inventory) return fallback;
+    const inventory = { ...DEFAULT_INVENTORY };
+    for (const good of Object.keys(inventory) as (keyof MarketInventory)[]) {
+      const value = parsed.inventory[good];
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        inventory[good] = Math.max(0, Math.floor(value));
+      }
+    }
+    const farms = Array.isArray(parsed.farms)
+      ? parsed.farms.slice(0, 100).flatMap((item, index): SavedFarm[] => {
+          if (!item || typeof item !== 'object') return [];
+          const record = item as Partial<SavedFarm>;
+          const validKind = MARKET_OFFERS.some(offer => offer.kind === record.kind);
+          if (
+            !validKind || !Number.isFinite(record.x) || !Number.isFinite(record.z) ||
+            !Number.isFinite(record.readyAt) || Math.abs(record.x!) > CFG.MAP_SIZE / 2 ||
+            Math.abs(record.z!) > CFG.MAP_SIZE / 2
+          ) return [];
+          return [{
+            id: Number.isInteger(record.id) && record.id! > 0 ? record.id! : index + 1,
+            kind: record.kind!,
+            x: record.x!,
+            z: record.z!,
+            readyAt: record.readyAt!,
+          }];
+        })
+      : [];
+    return { inventory, farms };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveEconomy(inventory: MarketInventory, farms: FarmPlot[]): void {
+  try {
+    window.localStorage.setItem(FARMING_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      inventory: {
+        coins: inventory.coins,
+        wood: inventory.wood,
+        stone: inventory.stone,
+        meat: inventory.meat,
+        wheat: inventory.wheat,
+        corn: inventory.corn,
+        onion: inventory.onion,
+        apple: inventory.apple,
+        orange: inventory.orange,
+        lemon: inventory.lemon,
+      },
+      farms: farms.map(({ id, kind, pos, readyAt }) => ({ id, kind, x: pos.x, z: pos.z, readyAt })),
+    }));
+  } catch {
+    // The game remains playable if browser storage is disabled or full.
+  }
+}
+
+function makeFarmMesh(kind: FarmKind): THREE.Group {
+  const root = new THREE.Group();
+  const ripeProduce = new THREE.Group();
+  ripeProduce.name = 'ripe-produce';
+  const seedling = new THREE.Group();
+  seedling.name = 'seedling';
+
+  const add = (target: THREE.Group, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    target.add(mesh);
+    return mesh;
+  };
+
+  if (kind === 'apple' || kind === 'orange' || kind === 'lemon') {
+    add(root, new THREE.CylinderGeometry(0.18, 0.27, 1.8, 7), mat(0x684427), 0, 0.9, 0);
+    add(root, new THREE.SphereGeometry(1.05, 9, 7), mat(kind === 'apple' ? 0x3e792f : 0x4c8433), 0, 2.1, 0);
+    add(root, new THREE.SphereGeometry(0.8, 8, 6), mat(0x5d913a), 0.38, 2.62, 0.05);
+    const fruitColor = kind === 'apple' ? 0xc94335 : kind === 'orange' ? 0xf28a26 : 0xf1d64f;
+    const positions = [
+      [-0.54, 2.1, 0.38], [0.48, 2.3, 0.45], [0.02, 2.7, -0.56],
+      [-0.31, 1.72, -0.53], [0.62, 1.95, -0.25], [-0.04, 2.24, 0.72],
+    ];
+    for (const [x, y, z] of positions) {
+      add(ripeProduce, new THREE.SphereGeometry(kind === 'lemon' ? 0.2 : 0.18, 7, 5), mat(fruitColor), x, y, z);
+    }
+  } else {
+    const dirt = add(root, new THREE.BoxGeometry(2.8, 0.16, 2.8), mat(0x745132), 0, 0.08, 0);
+    dirt.receiveShadow = true;
+    for (const z of [-0.78, 0, 0.78]) {
+      add(root, new THREE.BoxGeometry(2.45, 0.035, 0.045), mat(0x9b7546), 0, 0.18, z);
+    }
+    const rows = [-0.78, 0, 0.78];
+    for (const z of rows) {
+      for (const x of [-0.72, 0, 0.72]) {
+        if (kind === 'wheat') {
+          add(seedling, new THREE.CylinderGeometry(0.025, 0.04, 0.52, 4), mat(0x89a64d), x, 0.47, z);
+          add(ripeProduce, new THREE.CylinderGeometry(0.03, 0.045, 0.95, 4), mat(0xc4a541), x, 0.69, z);
+          add(ripeProduce, new THREE.ConeGeometry(0.1, 0.3, 5), mat(0xe2c45a), x, 1.28, z);
+        } else if (kind === 'corn') {
+          add(seedling, new THREE.CylinderGeometry(0.045, 0.06, 0.55, 5), mat(0x548a3b), x, 0.5, z);
+          add(ripeProduce, new THREE.CylinderGeometry(0.055, 0.075, 0.95, 5), mat(0x397f35), x, 0.7, z);
+          add(ripeProduce, new THREE.SphereGeometry(0.13, 6, 5), mat(0xe8c945), x + 0.12, 0.72, z);
+        } else {
+          add(seedling, new THREE.ConeGeometry(0.08, 0.55, 5), mat(0x578c3b), x, 0.46, z);
+          add(ripeProduce, new THREE.ConeGeometry(0.1, 0.85, 5), mat(0x558c3b), x, 0.62, z);
+          add(ripeProduce, new THREE.SphereGeometry(0.18, 7, 5), mat(0xe4dfc7), x, 0.25, z);
+        }
+      }
+    }
+  }
+
+  ripeProduce.visible = false;
+  root.add(seedling, ripeProduce);
+  return root;
+}
+
+function disposeFarmMesh(group: THREE.Group): void {
+  group.traverse(child => {
+    if (!(child instanceof THREE.Mesh)) return;
+    child.geometry.dispose();
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    materials.forEach(material => material.dispose());
+  });
+  group.clear();
+}
+
+function setFarmRipe(plot: FarmPlot, ripe: boolean): void {
+  plot.ripe = ripe;
+  const fruit = plot.mesh.getObjectByName('ripe-produce');
+  if (fruit) fruit.visible = ripe;
+  const seedling = plot.mesh.getObjectByName('seedling');
+  if (seedling) seedling.visible = !ripe;
 }
 
 function makeAxeMesh(): THREE.Group {
@@ -464,17 +714,20 @@ export default function BatmosGame() {
     power:100,
     phase:'booting', animal:'human', gender:'male',
     surviveTimer:0, quests:[], allQuestsDone:false, mateFound:false,
-    elapsed:0, attackFlash:0, wood:0, stone:0, meat:0, axeEquipped:false,
+    elapsed:0, attackFlash:0, ...DEFAULT_INVENTORY, axeEquipped:false,
     resourceNotice:'', resourceNoticeTimer:0,
   });
   const [ui, setUi]           = useState<SurvivalState>(stateRef.current);
   const [interaction, setInteraction] = useState('');
   const [collectTarget, setCollectTarget] = useState<CollectButtonTarget | null>(null);
   const [showQuests, setShowQuests]   = useState(false);
+  const [showStore, setShowStore] = useState(false);
+  const [placementItem, setPlacementItem] = useState<FarmKind | null>(null);
   const [buildMode, setBuildMode] = useState(false);
   const [buildMaterial, setBuildMaterial] = useState<BuildingMaterial>('stone');
   const [buildAction, setBuildAction] = useState<BuildingAction>('place');
   const buildModeRef = useRef(false);
+  const placementItemRef = useRef<FarmKind | null>(null);
   const buildMaterialRef = useRef<BuildingMaterial>('stone');
   const buildActionRef = useRef<BuildingAction>('place');
 
@@ -513,6 +766,7 @@ export default function BatmosGame() {
     compassTimer: number;
     harvestables: Harvestable[];
     buildingBlocks: BuildingBlock[];
+    farmPlots: FarmPlot[];
     buildingDebris: BuildingDebris[];
     highlightedBuildingBlock: BuildingBlock | null;
     fadedBuildingBlocks: Set<BuildingBlock>;
@@ -521,6 +775,10 @@ export default function BatmosGame() {
     cameraOcclusionRaycaster: THREE.Raycaster;
     buildPointer: THREE.Vector2;
     buildTarget: BuildingTarget | null;
+    farmPreview: THREE.Group;
+    farmTarget: FarmPlacementTarget | null;
+    farmRaycaster: THREE.Raycaster;
+    economySaveTimer: number;
     axeCooldown: number;
     axeSwingTimer: number;
   } | null>(null);
@@ -543,14 +801,18 @@ export default function BatmosGame() {
     if (!canvas) return;
     const S = CFG.MAP_SIZE;
     const quests = makeQuests(animal);
+    const savedEconomy = readSavedEconomy();
     stateRef.current = {
       power:100,
       phase:'playing', animal, gender,
       surviveTimer:0, quests, allQuestsDone:false, mateFound:false,
-      elapsed:0, attackFlash:0, wood:0, stone:0, meat:0, axeEquipped:false,
+      elapsed:0, attackFlash:0, ...savedEconomy.inventory, axeEquipped:false,
       resourceNotice:'', resourceNoticeTimer:0,
     };
     setUi({ ...stateRef.current });
+    placementItemRef.current = null;
+    setPlacementItem(null);
+    setShowStore(false);
     buildModeRef.current = false;
     buildMaterialRef.current = 'stone';
     buildActionRef.current = 'place';
@@ -658,6 +920,43 @@ export default function BatmosGame() {
       });
     }
 
+    // Restore purchased plots in this world's current dry areas.
+    const farmPlots: FarmPlot[] = [];
+    for (const saved of savedEconomy.farms) {
+      let restoreTarget: FarmPlacementTarget | null = null;
+      const offsets: Array<[number, number]> = [[0, 0]];
+      for (let radius = 2; radius <= 30; radius += 2) {
+        for (let step = 0; step < 12; step++) {
+          const angle = (step / 12) * Math.PI * 2;
+          offsets.push([Math.round(Math.cos(angle) * radius), Math.round(Math.sin(angle) * radius)]);
+        }
+      }
+      for (const [offsetX, offsetZ] of offsets) {
+        const x = Math.round(saved.x + offsetX), z = Math.round(saved.z + offsetZ);
+        const candidate = { x, y: terrainH(x, z), z };
+        if (!getFarmPlacementIssue(saved.kind, candidate, farmPlots, buildingBlocks, harvestables)) {
+          restoreTarget = candidate;
+          break;
+        }
+      }
+      if (!restoreTarget) continue;
+      const offer = MARKET_OFFERS.find(item => item.kind === saved.kind)!;
+      const mesh = makeFarmMesh(saved.kind);
+      mesh.position.set(restoreTarget.x, restoreTarget.y, restoreTarget.z);
+      const plot: FarmPlot = {
+        id: saved.id,
+        kind: saved.kind,
+        mesh,
+        pos: new THREE.Vector3(restoreTarget.x, restoreTarget.y, restoreTarget.z),
+        readyAt: saved.readyAt,
+        productionSeconds: offer.productionSeconds,
+        ripe: Date.now() >= saved.readyAt,
+      };
+      setFarmRipe(plot, plot.ripe);
+      scene.add(mesh);
+      farmPlots.push(plot);
+    }
+
     const buildingPreview = new THREE.Mesh(
       new THREE.BoxGeometry(1, 1, 1),
       new THREE.MeshStandardMaterial({
@@ -669,6 +968,9 @@ export default function BatmosGame() {
     buildingPreview.castShadow = false;
     buildingPreview.receiveShadow = false;
     scene.add(buildingPreview);
+    const farmPreview = new THREE.Group();
+    farmPreview.visible = false;
+    scene.add(farmPreview);
 
     // ── SPARSE GRASS ──────────────────────────────────
     const grassGeometry = new THREE.ConeGeometry(0.075, 0.55, 3);
@@ -815,13 +1117,15 @@ export default function BatmosGame() {
       pointerLocked:false,
       mateBot, mateMarker,
       compassTimer:0,
-      harvestables, buildingBlocks, buildingDebris:[],
+      harvestables, buildingBlocks, farmPlots, buildingDebris:[],
       highlightedBuildingBlock:null, fadedBuildingBlocks:new Set(),
       buildingPreview,
       buildRaycaster:new THREE.Raycaster(), buildPointer:new THREE.Vector2(0,0), buildTarget:null,
+      farmPreview, farmTarget:null, farmRaycaster:new THREE.Raycaster(), economySaveTimer:0,
       cameraOcclusionRaycaster,
       axeCooldown:0, axeSwingTimer:0,
     };
+    saveEconomy(stateRef.current, farmPlots);
 
     // ── INPUT ─────────────────────────────────────────
     const onKey = (e: KeyboardEvent, down: boolean) => {
@@ -831,12 +1135,17 @@ export default function BatmosGame() {
       if (down && e.code === 'KeyF') handleInteract();
       if (down && e.code === 'KeyR') handleEatMeat();
       if (down && e.code === 'KeyB' && !e.repeat) { e.preventDefault(); toggleBuildMode(); }
+      if (down && e.code === 'KeyG' && !e.repeat && placementItemRef.current) {
+        e.preventDefault();
+        placeFarmAtPointer(threeRef.current!.buildPointer.clone());
+      }
       if (down && e.code === 'KeyG' && !e.repeat && buildModeRef.current) {
         e.preventDefault();
         if (buildActionRef.current === 'demolish') performBuildingActionAtPointer(threeRef.current!.buildPointer.clone());
         else placeBuildingBlock();
       }
-      if (down && e.code === 'Escape' && buildModeRef.current) toggleBuildMode(false);
+      if (down && e.code === 'Escape' && placementItemRef.current) cancelFarmPlacement();
+      else if (down && e.code === 'Escape' && buildModeRef.current) toggleBuildMode(false);
       if (down && e.code === 'KeyE' && !buildModeRef.current) handleAxeAction();
       if (down && e.code === 'Space') {
         const t = threeRef.current!;
@@ -846,7 +1155,7 @@ export default function BatmosGame() {
     const onMouse = (e: MouseEvent) => {
       const t = threeRef.current;
       if (!t) return;
-      if (buildModeRef.current && (e.target as HTMLElement).closest('.cam-drag-zone')) {
+      if ((buildModeRef.current || placementItemRef.current) && (e.target as HTMLElement).closest('.cam-drag-zone')) {
         t.buildPointer.set(
           (e.clientX / window.innerWidth) * 2 - 1,
           -(e.clientY / window.innerHeight) * 2 + 1,
@@ -885,7 +1194,15 @@ export default function BatmosGame() {
       if (st.phase !== 'playing') { t.renderer.render(t.scene, t.camera); t.animFrame = requestAnimationFrame(gameLoop); return; }
 
       st.elapsed += dt;
+      t.economySaveTimer += dt;
+      if (t.economySaveTimer >= 5) {
+        saveEconomy(st, t.farmPlots);
+        t.economySaveTimer = 0;
+      }
       const aDef2 = ANIMALS[st.animal];
+      for (const plot of t.farmPlots) {
+        if (!plot.ripe && Date.now() >= plot.readyAt) setFarmRipe(plot, true);
+      }
 
       // ── PLAYER MOVEMENT ──────────────────────────
       const tj = touchMoveRef.current;
@@ -1005,6 +1322,36 @@ export default function BatmosGame() {
       // Look at animal's body center
       t.camera.lookAt(new THREE.Vector3(t.playerPos.x, feetY2 + aDef2.eyeH * 0.55, t.playerPos.z));
       t.camera.updateMatrixWorld();
+      if (placementItemRef.current) {
+        t.farmRaycaster.setFromCamera(t.buildPointer, t.camera);
+        const hit = t.farmRaycaster.intersectObject(t.terrain, false)[0];
+        if (hit) {
+          const x = Math.round(hit.point.x), z = Math.round(hit.point.z);
+          const target = { x, y: terrainH(x, z), z };
+          t.farmTarget = target;
+          t.farmPreview.position.set(target.x, target.y, target.z);
+          t.farmPreview.visible = true;
+          const issue = getFarmPlacementIssue(
+            placementItemRef.current, target, t.farmPlots, t.buildingBlocks, t.harvestables,
+          );
+          t.farmPreview.traverse(child => {
+            if (!(child instanceof THREE.Mesh)) return;
+            const materials = Array.isArray(child.material) ? child.material : [child.material];
+            for (const material of materials) {
+              if (material instanceof THREE.MeshStandardMaterial) {
+                material.emissive.setHex(issue ? 0xb83026 : 0x6fcf75);
+                material.emissiveIntensity = issue ? 0.72 : 0.45;
+              }
+            }
+          });
+        } else {
+          t.farmTarget = null;
+          t.farmPreview.visible = false;
+        }
+      } else {
+        t.farmTarget = null;
+        t.farmPreview.visible = false;
+      }
       if (buildModeRef.current) {
         if (buildActionRef.current === 'place') {
           const rawTarget = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, t.buildPointer);
@@ -1148,6 +1495,16 @@ export default function BatmosGame() {
           collectAction = { kind: 'food', foodId: food.id };
         }
       }
+      for (const plot of t.farmPlots) {
+        if (!plot.ripe) continue;
+        const distance = t.playerPos.distanceTo(plot.pos);
+        if (distance < FARM_HARVEST_RANGE && (!collectWorldPos || distance < nearestFoodDistance)) {
+          nearestFoodDistance = distance;
+          collectWorldPos = plot.pos.clone();
+          collectWorldPos.y += plot.kind === 'apple' || plot.kind === 'orange' || plot.kind === 'lemon' ? 2.1 : 1.0;
+          collectAction = { kind: 'farm', farmId: plot.id };
+        }
+      }
 
       if (collectWorldPos && collectAction) {
         const projected = collectWorldPos.project(t.camera);
@@ -1159,11 +1516,13 @@ export default function BatmosGame() {
             x: ((projected.x + 1) / 2) * window.innerWidth,
             y: ((1 - projected.y) / 2) * window.innerHeight,
             action: collectAction,
+            label: collectAction.kind === 'farm' ? 'حصاد' : 'تحصيل',
           };
           setCollectTarget(previous => previous
             && previous.action.kind === nextTarget.action.kind
-            && (previous.action.kind !== 'food'
-              || (nextTarget.action.kind === 'food' && previous.action.foodId === nextTarget.action.foodId))
+            && (previous.action.kind === 'food'
+              ? nextTarget.action.kind === 'food' && previous.action.foodId === nextTarget.action.foodId
+              : nextTarget.action.kind === 'farm' && previous.action.farmId === nextTarget.action.farmId)
             && Math.abs(previous.x - nextTarget.x) < 1.5
             && Math.abs(previous.y - nextTarget.y) < 1.5
             ? previous
@@ -1185,6 +1544,12 @@ export default function BatmosGame() {
           if (mQ && !mQ.done) { mQ.progress=1; mQ.done=true; }
           hint='💚 وجدت شريكاً! أكمل المهام أولاً';
         }
+      }
+      if (!hint) {
+        const ripeFarm = t.farmPlots.find(plot =>
+          plot.ripe && t.playerPos.distanceTo(plot.pos) < FARM_HARVEST_RANGE
+        );
+        if (ripeFarm) hint = `اضغط F لحصاد ${GOOD_NAMES[ripeFarm.kind]}`;
       }
       if (!hint) {
         let nearestHarvestDistance = Infinity;
@@ -1319,7 +1684,13 @@ export default function BatmosGame() {
       }
 
       // ── CHECK DEATH ──────────────────────────────
-      if (st.power <= 0) { st.phase='dead'; setUi({...st}); t.renderer.render(t.scene,t.camera); return; }
+      if (st.power <= 0) {
+        st.phase='dead';
+        saveEconomy(st, t.farmPlots);
+        setUi({...st});
+        t.renderer.render(t.scene,t.camera);
+        return;
+      }
       if (!st.allQuestsDone && st.quests.every(q=>q.done)) st.allQuestsDone=true;
 
       t.renderer.render(t.scene, t.camera);
@@ -1343,8 +1714,25 @@ export default function BatmosGame() {
     const t = threeRef.current;
     const st = stateRef.current;
     if (!t || st.phase !== 'playing') return;
+    const nearbyRipeFarm = t.farmPlots.find(plot =>
+      plot.ripe && t.playerPos.distanceTo(plot.pos) < FARM_HARVEST_RANGE
+    );
+    const farmTarget = target?.kind === 'farm'
+      ? t.farmPlots.find(plot => plot.id === target.farmId && plot.ripe && t.playerPos.distanceTo(plot.pos) < FARM_HARVEST_RANGE)
+      : target ? undefined : nearbyRipeFarm;
+    if (farmTarget) {
+      st[farmTarget.kind] += 1;
+      farmTarget.readyAt = Date.now() + farmTarget.productionSeconds * 1000;
+      setFarmRipe(farmTarget, false);
+      st.resourceNotice = `حصدت ${GOOD_NAMES[farmTarget.kind]}؛ ستنضج الثمار التالية قريباً`;
+      st.resourceNoticeTimer = 2.6;
+      saveEconomy(st, t.farmPlots);
+      setUi({ ...st });
+      return;
+    }
+    if (target?.kind === 'farm') return;
     const isNearby = (food: FoodNode) => !food.eaten && t.playerPos.distanceTo(food.pos) < CFG.EAT_RANGE;
-    const food = target
+    const food = target?.kind === 'food'
       ? t.foods.find(item => item.id === target.foodId && isNearby(item))
       : t.foods.find(item => item.kind==='meat' && isNearby(item))
         ?? t.foods.find(item => item.kind!=='meat' && isNearby(item));
@@ -1405,7 +1793,141 @@ export default function BatmosGame() {
     }
     st.resourceNotice = `تناولت قطعة لحم واستعدت ${CFG.EAT_POWER}% قوة`;
     st.resourceNoticeTimer = 2.4;
+    saveEconomy(st, threeRef.current?.farmPlots ?? []);
     setUi({...st});
+  }, []);
+
+  const cancelFarmPlacement = useCallback(() => {
+    const t = threeRef.current;
+    placementItemRef.current = null;
+    setPlacementItem(null);
+    if (t) {
+      t.farmTarget = null;
+      t.farmPreview.visible = false;
+      for (const child of [...t.farmPreview.children]) {
+        const model = child as THREE.Group;
+        t.farmPreview.remove(child);
+        disposeFarmMesh(model);
+      }
+    }
+  }, []);
+
+  const beginFarmPurchase = useCallback((kind: FarmKind) => {
+    const t = threeRef.current;
+    const st = stateRef.current;
+    const offer = MARKET_OFFERS.find(item => item.kind === kind);
+    if (!t || !offer || st.phase !== 'playing') return;
+    if (st.coins < offer.price) {
+      st.resourceNotice = `تحتاج ${offer.price} قطعة نقدية لشراء ${offer.title}`;
+      st.resourceNoticeTimer = 2.5;
+      setUi({ ...st });
+      return;
+    }
+
+    cancelFarmPlacement();
+    buildModeRef.current = false;
+    setBuildMode(false);
+    t.buildingPreview.visible = false;
+    t.buildTarget = null;
+    const preview = makeFarmMesh(kind);
+    preview.traverse(child => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) {
+        if (material instanceof THREE.MeshStandardMaterial) {
+          material.transparent = true;
+          material.opacity = 0.58;
+          material.depthWrite = false;
+          material.needsUpdate = true;
+        }
+      }
+    });
+    t.farmPreview.add(preview);
+    t.farmPreview.visible = true;
+    placementItemRef.current = kind;
+    setPlacementItem(kind);
+    setShowStore(false);
+    setShowQuests(false);
+    st.resourceNotice = `اختر أرضاً جافة لوضع ${offer.title}؛ تُخصم العملات عند التثبيت`;
+    st.resourceNoticeTimer = 3;
+    setUi({ ...st });
+  }, [cancelFarmPlacement]);
+
+  const placeFarmAtPointer = useCallback((pointer: THREE.Vector2) => {
+    const t = threeRef.current;
+    const st = stateRef.current;
+    const kind = placementItemRef.current;
+    if (!t || !kind || st.phase !== 'playing') return;
+    t.camera.updateMatrixWorld();
+    t.farmRaycaster.setFromCamera(pointer, t.camera);
+    const hit = t.farmRaycaster.intersectObject(t.terrain, false)[0];
+    if (!hit) {
+      st.resourceNotice = 'وجّه المؤشر إلى أرض جافة داخل العالم';
+      st.resourceNoticeTimer = 2;
+      setUi({ ...st });
+      return;
+    }
+
+    const x = Math.round(hit.point.x), z = Math.round(hit.point.z);
+    const target = { x, y: terrainH(x, z), z };
+    const issue = getFarmPlacementIssue(kind, target, t.farmPlots, t.buildingBlocks, t.harvestables);
+    if (issue) {
+      st.resourceNotice = issue;
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
+
+    const offer = MARKET_OFFERS.find(item => item.kind === kind);
+    if (!offer || st.coins < offer.price) {
+      st.resourceNotice = 'لم تعد تملك رصيداً كافياً لهذا الغرس';
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
+
+    st.coins -= offer.price;
+    const mesh = makeFarmMesh(kind);
+    mesh.position.set(target.x, target.y, target.z);
+    const plot: FarmPlot = {
+      id: t.farmPlots.reduce((highest, farm) => Math.max(highest, farm.id), 0) + 1,
+      kind,
+      mesh,
+      pos: new THREE.Vector3(target.x, target.y, target.z),
+      readyAt: Date.now() + offer.productionSeconds * 1000,
+      productionSeconds: offer.productionSeconds,
+      ripe: false,
+    };
+    t.scene.add(mesh);
+    t.farmPlots.push(plot);
+    saveEconomy(st, t.farmPlots);
+    cancelFarmPlacement();
+    st.resourceNotice = `تم وضع ${offer.title}؛ الإنتاج خلال ${offer.productionSeconds} ثانية`;
+    st.resourceNoticeTimer = 3;
+    setUi({ ...st });
+  }, [cancelFarmPlacement]);
+
+  const performFarmPlacementAt = useCallback((clientX: number, clientY: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return;
+    placeFarmAtPointer(new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    ));
+  }, [placeFarmAtPointer]);
+
+  const handleSellGood = useCallback((good: MarketGood, quantity: number) => {
+    const st = stateRef.current;
+    if (st.phase !== 'playing') return;
+    const amount = Math.max(0, Math.min(st[good], Math.floor(quantity)));
+    if (!amount) return;
+    const earnings = amount * SELL_PRICES[good];
+    st[good] -= amount;
+    st.coins += earnings;
+    st.resourceNotice = `بعت ${amount} من ${GOOD_NAMES[good]} مقابل ${earnings} قطعة نقدية`;
+    st.resourceNoticeTimer = 2.5;
+    saveEconomy(st, threeRef.current?.farmPlots ?? []);
+    setUi({ ...st });
   }, []);
 
   // ── AXE EQUIP AND HARVEST ─────────────────────────────
@@ -1732,7 +2254,7 @@ export default function BatmosGame() {
       startX:touch.clientX,startY:touch.clientY,
     };
     const t=threeRef.current, rect=canvasRef.current?.getBoundingClientRect();
-    if (buildModeRef.current && t && rect) {
+    if ((buildModeRef.current || placementItemRef.current) && t && rect) {
       t.buildPointer.set(
         ((touch.clientX - rect.left) / rect.width) * 2 - 1,
         -((touch.clientY - rect.top) / rect.height) * 2 + 1,
@@ -1749,7 +2271,7 @@ export default function BatmosGame() {
       const t=threeRef.current;
       t.camYaw-=dx*0.006;
       t.camPitch=Math.max(-0.2,Math.min(0.72,t.camPitch-dy*0.006));
-      if (buildModeRef.current) {
+      if (buildModeRef.current || placementItemRef.current) {
         const rect=canvasRef.current?.getBoundingClientRect();
         if (rect) {
           t.buildPointer.set(
@@ -1770,20 +2292,22 @@ export default function BatmosGame() {
       const gesture=camTouchRef.current;
       if (touch.identifier===gesture.id) {
         const dx=touch.clientX-gesture.startX, dy=touch.clientY-gesture.startY;
-        if (e.type==='touchend' && buildModeRef.current && dx*dx+dy*dy<=64) {
+        if (e.type==='touchend' && (buildModeRef.current || placementItemRef.current) && dx*dx+dy*dy<=64) {
           lastBuildTouchAtRef.current = Date.now();
-          performBuildingActionAt(touch.clientX,touch.clientY);
+          if (placementItemRef.current) performFarmPlacementAt(touch.clientX,touch.clientY);
+          else performBuildingActionAt(touch.clientX,touch.clientY);
         }
         camTouchRef.current=null;
         break;
       }
     }
-  }, [performBuildingActionAt]);
+  }, [performBuildingActionAt, performFarmPlacementAt]);
 
   // ── RESTART ───────────────────────────────────────────
   const restart = useCallback(() => {
     const gender = stateRef.current.gender;
     if (threeRef.current) {
+      saveEconomy(stateRef.current, threeRef.current.farmPlots);
       cancelAnimationFrame(threeRef.current.animFrame);
       threeRef.current.renderer.dispose();
       threeRef.current.scene.clear();
@@ -1802,7 +2326,15 @@ export default function BatmosGame() {
 
   // ── CLEANUP ───────────────────────────────────────────
   useEffect(() => {
-    return () => { if (threeRef.current) { cancelAnimationFrame(threeRef.current.animFrame); threeRef.current.renderer.dispose(); } };
+    const saveBeforeExit = () => saveEconomy(stateRef.current, threeRef.current?.farmPlots ?? []);
+    window.addEventListener('pagehide', saveBeforeExit);
+    return () => {
+      window.removeEventListener('pagehide', saveBeforeExit);
+      if (!threeRef.current) return;
+      saveEconomy(stateRef.current, threeRef.current.farmPlots);
+      cancelAnimationFrame(threeRef.current.animFrame);
+      threeRef.current.renderer.dispose();
+    };
   }, []);
 
   // ═══════════════════════════════════════════════════════
@@ -1819,13 +2351,16 @@ export default function BatmosGame() {
       {/* ── CAMERA DRAG ZONE (full screen, under HUD) ── */}
       {phase === 'playing' && (
         <div
-          className={`cam-drag-zone${buildMode?' build-aim':''}`}
+          className={`cam-drag-zone${buildMode?' build-aim':''}${placementItem?' farm-placement-aim':''}`}
           onTouchStart={handleCamTouchStart}
           onTouchMove={handleCamTouchMove}
           onTouchEnd={handleCamTouchEnd}
           onTouchCancel={handleCamTouchEnd}
           onClick={e => {
-            if (buildModeRef.current && Date.now() - lastBuildTouchAtRef.current > 500) {
+            if (Date.now() - lastBuildTouchAtRef.current <= 500) return;
+            if (placementItemRef.current) {
+              performFarmPlacementAt(e.clientX, e.clientY);
+            } else if (buildModeRef.current) {
               performBuildingActionAt(e.clientX, e.clientY);
             }
           }}
@@ -1860,9 +2395,16 @@ export default function BatmosGame() {
             </div>
 
             <div className="resource-panel hud-panel">
-              <span>🪵 {ui.wood}</span>
-              <span>🪨 {ui.stone}</span>
-              <span>🥩 {ui.meat}</span>
+              <span className="resource-chip" title="خشب" aria-label={`خشب ${ui.wood}`} data-testid="value-resource-wood"><span>🪵</span><b>خشب</b><strong>{ui.wood}</strong></span>
+              <span className="resource-chip" title="حجر" aria-label={`حجر ${ui.stone}`} data-testid="value-resource-stone"><span>🪨</span><b>حجر</b><strong>{ui.stone}</strong></span>
+              <span className="resource-chip" title="لحم" aria-label={`لحم ${ui.meat}`} data-testid="value-resource-meat"><span>🥩</span><b>لحم</b><strong>{ui.meat}</strong></span>
+              <span className="resource-chip resource-coins" title="عملات" aria-label={`عملات ${ui.coins}`} data-testid="value-resource-coins"><span>🪙</span><b>عملات</b><strong>{ui.coins}</strong></span>
+              <span className="resource-chip" title="قمح" aria-label={`قمح ${ui.wheat}`} data-testid="value-resource-wheat"><span>🌾</span><b>قمح</b><strong>{ui.wheat}</strong></span>
+              <span className="resource-chip" title="ذرة" aria-label={`ذرة ${ui.corn}`} data-testid="value-resource-corn"><span>🌽</span><b>ذرة</b><strong>{ui.corn}</strong></span>
+              <span className="resource-chip" title="بصل" aria-label={`بصل ${ui.onion}`} data-testid="value-resource-onion"><span>🧅</span><b>بصل</b><strong>{ui.onion}</strong></span>
+              <span className="resource-chip" title="تفاح" aria-label={`تفاح ${ui.apple}`} data-testid="value-resource-apple"><span>🍎</span><b>تفاح</b><strong>{ui.apple}</strong></span>
+              <span className="resource-chip" title="برتقال" aria-label={`برتقال ${ui.orange}`} data-testid="value-resource-orange"><span>🍊</span><b>برتقال</b><strong>{ui.orange}</strong></span>
+              <span className="resource-chip" title="ليمون" aria-label={`ليمون ${ui.lemon}`} data-testid="value-resource-lemon"><span>🍋</span><b>ليمون</b><strong>{ui.lemon}</strong></span>
             </div>
             {ui.resourceNoticeTimer > 0 && <div className="resource-notice hud-panel">{ui.resourceNotice}</div>}
 
@@ -1886,13 +2428,14 @@ export default function BatmosGame() {
                 event.stopPropagation();
                 handleInteract(collectTarget.action);
               }}
+              data-testid={`button-${collectTarget.label === 'حصاد' ? 'harvest' : 'collect'}-${collectTarget.action.kind === 'farm' ? collectTarget.action.farmId : collectTarget.action.foodId}`}
             >
-              تحصيل
+              {collectTarget.label}
             </button>
           )}
 
           {/* ── MINI COMPASS ─────────────────────────── */}
-          <div className="mini-compass">
+          <div className={`mini-compass${placementItem ? ' farm-placement-active' : ''}`}>
             <div className="compass-center-dot"/>
             {compassData.foodAngle !== null && (
               <div className="compass-indicator" style={{
@@ -1946,11 +2489,45 @@ export default function BatmosGame() {
               className="action-btn btn-meat"
               onPointerDown={e => { e.preventDefault(); handleEatMeat(); }}
             ><span>🍖</span><span>أكل</span></button>
-            <button
+              <button
+                type="button"
               className="action-btn btn-quest"
               onPointerDown={() => setShowQuests(v => !v)}
             ><span>📋</span><span>مهام</span></button>
+            <button
+              type="button"
+              className={`action-btn btn-market${showStore?' active':''}`}
+              onClick={() => {
+                setShowStore(value => !value);
+                setShowQuests(false);
+              }}
+              aria-label={showStore ? 'إغلاق المتجر' : 'فتح المتجر'}
+              data-testid="button-open-market"
+            ><span>🛒</span><span>{showStore?'إغلاق':'متجر'}</span></button>
           </div>
+
+          {placementItem && (
+            <div className="farm-placement-banner hud-panel" role="status" data-testid="status-farm-placement">
+              <strong>وضع الغرس</strong>
+              <span>انقر على أرض جافة لوضع {MARKET_OFFERS.find(offer => offer.kind === placementItem)?.title}</span>
+              <button type="button" onClick={cancelFarmPlacement} data-testid="button-cancel-farm-placement">إلغاء</button>
+            </div>
+          )}
+
+          {showStore && (
+            <div className="market-overlay">
+              <StorePanel
+                inventory={ui}
+                sellPrices={SELL_PRICES}
+                offers={MARKET_OFFERS}
+                placementItem={placementItem}
+                onClose={() => setShowStore(false)}
+                onSell={handleSellGood}
+                onBuy={beginFarmPurchase}
+                onCancelPlacement={cancelFarmPlacement}
+              />
+            </div>
+          )}
 
           {buildMode && (
             <>

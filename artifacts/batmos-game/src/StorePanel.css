@@ -1,0 +1,283 @@
+.batmos-market {
+  --market-ink: #f1ead8;
+  --market-muted: #a79f88;
+  --market-moss: #a6b979;
+  --market-moss-deep: #566b3e;
+  --market-sand: #d8c49b;
+  --market-edge: rgba(217, 197, 153, 0.2);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(590px, calc(100vw - 28px));
+  max-height: min(740px, calc(100dvh - 32px));
+  overflow: hidden;
+  color: var(--market-ink);
+  direction: rtl;
+  border: 1px solid rgba(212, 194, 149, 0.38);
+  border-radius: 18px;
+  background:
+    linear-gradient(140deg, rgba(48, 48, 33, 0.98), rgba(28, 31, 23, 0.98) 56%, rgba(34, 38, 27, 0.98));
+  box-shadow: 0 25px 80px rgba(0, 0, 0, 0.58), inset 0 1px rgba(255, 244, 207, 0.1);
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  isolation: isolate;
+  animation: batmos-market-enter 220ms ease-out both;
+}
+
+.batmos-market::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  content: "";
+  opacity: 0.3;
+  background-image: radial-gradient(rgba(228, 213, 171, 0.12) 0.7px, transparent 0.7px);
+  background-size: 5px 5px;
+  mask-image: linear-gradient(110deg, #000 0%, transparent 76%);
+}
+
+.batmos-market *,
+.batmos-market *::before,
+.batmos-market *::after { box-sizing: border-box; }
+
+.batmos-market button {
+  color: inherit;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.batmos-market button:focus-visible {
+  outline: 2px solid #e9d99f;
+  outline-offset: 3px;
+}
+
+.batmos-market__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 82px;
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--market-edge);
+  background: linear-gradient(90deg, rgba(134, 144, 89, 0.12), transparent 80%);
+}
+
+.batmos-market__brand { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; }
+.batmos-market__mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  color: #e8d5a8;
+  border: 1px solid rgba(219, 196, 143, 0.4);
+  border-radius: 12px 12px 12px 4px;
+  background: rgba(166, 185, 121, 0.12);
+}
+.batmos-market__eyebrow {
+  margin: 0 0 3px;
+  color: var(--market-moss);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+}
+.batmos-market__brand h2 { margin: 0; color: #f4ecd8; font-size: 21px; line-height: 1.2; font-weight: 800; }
+.batmos-market__wallet {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  color: #e8d29b;
+  border: 1px solid rgba(220, 195, 132, 0.25);
+  border-radius: 9px;
+  background: rgba(10, 13, 9, 0.34);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.batmos-market__wallet small { color: var(--market-muted); font-size: 10px; font-weight: 500; }
+.batmos-market__close {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: #c3bda9 !important;
+  border: 1px solid var(--market-edge);
+  border-radius: 9px;
+  background: rgba(8, 11, 7, 0.25);
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+}
+.batmos-market__close:hover { color: #fff2d3 !important; background: rgba(255, 255, 255, 0.09); transform: rotate(4deg); }
+
+.batmos-market__placement {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 13px 16px 0;
+  padding: 11px 12px;
+  border: 1px solid rgba(177, 202, 128, 0.45);
+  border-radius: 10px;
+  background: linear-gradient(100deg, rgba(100, 126, 63, 0.26), rgba(100, 126, 63, 0.08));
+}
+.batmos-market__placement-icon { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; color: #c5d89b; border-radius: 8px; background: rgba(176, 202, 131, 0.15); }
+.batmos-market__placement-copy { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
+.batmos-market__placement-copy strong { font-size: 12px; }
+.batmos-market__placement-copy span { color: #c0c6ad; font-size: 11px; line-height: 1.45; }
+.batmos-market__cancel {
+  flex: 0 0 auto;
+  padding: 7px 9px;
+  color: #e7dbbc !important;
+  border: 1px solid rgba(226, 198, 145, 0.32);
+  border-radius: 7px;
+  background: rgba(36, 35, 27, 0.75);
+  font-size: 11px !important;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+.batmos-market__cancel:hover { background: rgba(145, 79, 55, 0.55); }
+
+.batmos-market__tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 16px 18px 0; padding: 4px; border: 1px solid rgba(225, 209, 169, 0.09); border-radius: 11px; background: rgba(8, 11, 8, 0.32); }
+.batmos-market__tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 39px;
+  padding: 7px;
+  color: #aaa48f;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 160ms ease, background 160ms ease, border-color 160ms ease;
+}
+.batmos-market__tabs button:hover { color: #ece2c8; background: rgba(255, 255, 255, 0.04); }
+.batmos-market__tabs button.is-active { color: #ede5d0; border-color: rgba(191, 204, 144, 0.28); background: linear-gradient(110deg, rgba(105, 128, 72, 0.33), rgba(86, 102, 60, 0.15)); box-shadow: inset 0 1px rgba(242, 235, 205, 0.08); }
+.batmos-market__tabs button.is-active svg { color: #c5d394; }
+
+.batmos-market__body { min-height: 180px; overflow: auto; padding: 17px 18px 14px; scrollbar-color: rgba(175, 184, 128, 0.38) transparent; scrollbar-width: thin; animation: batmos-market-content 170ms ease-out both; }
+.batmos-market__section-heading { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.batmos-market__section-heading .batmos-market__eyebrow { margin-bottom: 4px; }
+.batmos-market__section-heading h3 { margin: 0; color: #f0e8d5; font-size: 16px; }
+.batmos-market__stock-total, .batmos-market__offer-count { padding: 5px 8px; color: #b9b49e; border: 1px solid rgba(215, 203, 169, 0.12); border-radius: 20px; background: rgba(6, 9, 7, 0.25); font-size: 10px; }
+
+.batmos-market__goods, .batmos-market__offers { display: flex; flex-direction: column; gap: 7px; }
+.batmos-market__good {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 66px;
+  padding: 8px 10px;
+  border: 1px solid rgba(224, 212, 176, 0.1);
+  border-radius: 10px;
+  background: linear-gradient(105deg, rgba(240, 231, 198, 0.035), rgba(9, 13, 9, 0.21));
+  transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+}
+.batmos-market__good:hover { border-color: rgba(194, 204, 145, 0.27); background-color: rgba(130, 147, 88, 0.06); transform: translateY(-1px); }
+.batmos-market__good-icon, .batmos-market__offer-art { display: grid; flex: 0 0 auto; place-items: center; width: 38px; height: 38px; color: #d4c597; border: 1px solid rgba(211, 195, 147, 0.2); border-radius: 10px; background: rgba(176, 153, 91, 0.11); }
+.batmos-market__good-icon--meat { color: #d79779; background: rgba(167, 90, 69, 0.13); }
+.batmos-market__good-icon--wheat, .batmos-market__good-icon--corn { color: #d4c77c; background: rgba(161, 145, 64, 0.14); }
+.batmos-market__good-icon--apple, .batmos-market__good-icon--orange, .batmos-market__good-icon--lemon { color: #b8c881; background: rgba(112, 142, 75, 0.16); }
+.batmos-market__good-info { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 10px; min-width: 80px; }
+.batmos-market__good-title { display: flex; align-items: baseline; gap: 7px; }
+.batmos-market__good-title strong { color: #e9e1cd; font-size: 13px; }
+.batmos-market__good-title small { color: #8f8c78; font-size: 9px; }
+.batmos-market__available { color: #aaa58f; font-size: 10px; white-space: nowrap; }
+.batmos-market__available b { color: #d9d2be; font-size: 12px; font-variant-numeric: tabular-nums; }
+.batmos-market__sell-controls { display: flex; align-items: center; gap: 6px; }
+.batmos-market__unit-price { display: flex; align-items: center; gap: 4px; min-width: 42px; color: #d8c789; font-size: 10px; font-weight: 700; }
+.batmos-market__quantity { display: flex; align-items: center; height: 27px; border: 1px solid rgba(221, 210, 176, 0.15); border-radius: 7px; background: rgba(0, 0, 0, 0.19); }
+.batmos-market__quantity button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; color: #c0b99f; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.batmos-market__quantity button:hover:not(:disabled) { color: #f3e9cf; background: rgba(255, 255, 255, 0.08); }
+.batmos-market__quantity button:disabled { opacity: 0.35; cursor: not-allowed; }
+.batmos-market__quantity span { min-width: 23px; color: #ece4d0; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; }
+.batmos-market__sell-button, .batmos-market__purchase button {
+  min-width: 49px;
+  height: 29px;
+  padding: 0 9px;
+  color: #e8e6d4 !important;
+  border: 1px solid rgba(174, 196, 126, 0.38);
+  border-radius: 7px;
+  background: linear-gradient(145deg, rgba(94, 126, 62, 0.68), rgba(65, 90, 47, 0.55));
+  font-size: 10px !important;
+  font-weight: 800 !important;
+  cursor: pointer;
+  transition: background 150ms ease, transform 150ms ease, border-color 150ms ease;
+}
+.batmos-market__sell-button:hover, .batmos-market__purchase button:hover:not(:disabled) { border-color: rgba(205, 219, 158, 0.68); background: linear-gradient(145deg, rgba(117, 148, 78, 0.8), rgba(77, 107, 53, 0.76)); transform: translateY(-1px); }
+.batmos-market__sell-button:active, .batmos-market__purchase button:active:not(:disabled) { transform: scale(0.96); }
+.batmos-market__sell-all { padding: 4px 2px; color: #b8b49f !important; border: 0; background: none; font-size: 10px !important; cursor: pointer; }
+.batmos-market__sell-all:hover { color: #f0dca4 !important; }
+.batmos-market__footnote { margin: 12px 2px 0; color: #8d8b77; font-size: 10px; line-height: 1.5; }
+
+.batmos-market__offer { display: flex; align-items: center; gap: 11px; min-height: 78px; padding: 9px 10px; border: 1px solid rgba(224, 212, 176, 0.1); border-radius: 11px; background: linear-gradient(105deg, rgba(240, 231, 198, 0.035), rgba(9, 13, 9, 0.21)); transition: border-color 160ms ease, opacity 160ms ease, transform 160ms ease; }
+.batmos-market__offer:hover { border-color: rgba(194, 204, 145, 0.25); transform: translateY(-1px); }
+.batmos-market__offer.is-unaffordable { background: linear-gradient(105deg, rgba(171, 123, 87, 0.045), rgba(9, 13, 9, 0.21)); }
+.batmos-market__offer-art { width: 47px; height: 47px; color: #c5cd91; border-radius: 13px 13px 13px 5px; background: rgba(114, 141, 75, 0.15); }
+.batmos-market__offer-art--tree { color: #bdcc90; background: rgba(93, 130, 74, 0.2); }
+.batmos-market__offer-info { flex: 1; min-width: 0; }
+.batmos-market__offer-title { display: flex; align-items: center; gap: 8px; }
+.batmos-market__offer-title h4 { overflow: hidden; margin: 0; color: #ece5d2; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.batmos-market__offer-title span { flex: 0 0 auto; padding: 3px 6px; color: #9d9d83; border-radius: 4px; background: rgba(221, 215, 188, 0.07); font-size: 9px; }
+.batmos-market__offer-details { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 8px; color: #a29f8a; font-size: 10px; }
+.batmos-market__offer-details span { display: inline-flex; align-items: center; gap: 4px; }
+.batmos-market__offer-details svg { color: #a8b47b; }
+.batmos-market__purchase { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 7px; }
+.batmos-market__offer-price { display: inline-flex; align-items: center; gap: 4px; color: #ddc988; font-size: 12px; font-variant-numeric: tabular-nums; }
+.batmos-market__purchase button { min-width: 69px; }
+.batmos-market__purchase button:disabled { color: #928b78 !important; border-color: rgba(202, 178, 145, 0.15); background: rgba(101, 87, 70, 0.17); cursor: not-allowed; }
+
+.batmos-market__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 178px; padding: 20px; text-align: center; border: 1px dashed rgba(211, 196, 153, 0.2); border-radius: 12px; background: rgba(4, 8, 5, 0.15); }
+.batmos-market__empty > span { display: grid; place-items: center; width: 45px; height: 45px; margin-bottom: 10px; color: #a6b77d; border-radius: 14px; background: rgba(144, 164, 96, 0.12); }
+.batmos-market__empty strong { color: #e3dcc8; font-size: 13px; }
+.batmos-market__empty p { max-width: 255px; margin: 6px 0 0; color: #9c9984; font-size: 11px; line-height: 1.6; }
+
+.batmos-market__footer { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; margin-top: auto; color: #898b72; border-top: 1px solid rgba(217, 197, 153, 0.11); background: rgba(5, 8, 5, 0.2); font-size: 10px; }
+.batmos-market__footer-mark { display: inline-flex; color: #9aa873; }
+
+@keyframes batmos-market-enter { from { opacity: 0; transform: translateY(7px) scale(0.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes batmos-market-content { from { opacity: 0.6; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+@media (max-width: 520px) {
+  .batmos-market { width: min(100vw - 16px, 440px); max-height: calc(100dvh - 18px); border-radius: 15px; }
+  .batmos-market__header { min-height: 72px; padding: 12px 13px; }
+  .batmos-market__brand h2 { font-size: 19px; }
+  .batmos-market__mark { width: 38px; height: 38px; }
+  .batmos-market__wallet { gap: 5px; padding: 7px 8px; font-size: 12px; }
+  .batmos-market__wallet small { font-size: 9px; }
+  .batmos-market__close { width: 31px; height: 31px; }
+  .batmos-market__placement { align-items: flex-start; margin: 10px 11px 0; padding: 9px; }
+  .batmos-market__placement-copy span { font-size: 10px; }
+  .batmos-market__cancel { align-self: center; padding: 7px; font-size: 10px !important; }
+  .batmos-market__tabs { margin: 12px 12px 0; }
+  .batmos-market__body { padding: 14px 12px 12px; }
+  .batmos-market__good { gap: 7px; padding: 7px; }
+  .batmos-market__good-icon { width: 32px; height: 34px; }
+  .batmos-market__good-info { display: block; }
+  .batmos-market__good-title { gap: 5px; }
+  .batmos-market__available { display: block; margin-top: 3px; }
+  .batmos-market__sell-controls { gap: 4px; }
+  .batmos-market__unit-price { min-width: 34px; font-size: 9px; }
+  .batmos-market__quantity button { width: 22px; }
+  .batmos-market__quantity span { min-width: 19px; }
+  .batmos-market__sell-button { min-width: 42px; padding: 0 6px; }
+  .batmos-market__sell-all { font-size: 9px !important; }
+}
+
+@media (max-width: 370px) {
+  .batmos-market__good-icon { display: none; }
+  .batmos-market__unit-price { display: none; }
+  .batmos-market__sell-controls { gap: 3px; }
+  .batmos-market__placement { flex-wrap: wrap; }
+  .batmos-market__placement-copy { flex-basis: calc(100% - 45px); }
+  .batmos-market__cancel { margin-right: 42px; }
+  .batmos-market__offer { gap: 7px; padding: 7px; }
+  .batmos-market__offer-art { width: 39px; height: 42px; }
+  .batmos-market__offer-details { gap: 5px; font-size: 9px; }
+  .batmos-market__purchase button { min-width: 57px; padding: 0 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .batmos-market, .batmos-market__body { animation: none; }
+  .batmos-market *, .batmos-market *::before, .batmos-market *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+}
