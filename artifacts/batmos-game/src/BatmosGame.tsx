@@ -64,6 +64,8 @@ interface FoodNode {
   id: number; mesh: THREE.Mesh; pos: THREE.Vector3;
   kind: 'grass' | 'meat' | 'berry'; eaten: boolean; respawn: number; respawnable: boolean;
 }
+type CollectibleAction = { kind: 'food'; foodId: number } | { kind: 'water' };
+type CollectButtonTarget = { x: number; y: number; action: CollectibleAction };
 interface QuestStep {
   id: string; textAr: string; target: number; progress: number; done: boolean;
 }
@@ -467,6 +469,7 @@ export default function BatmosGame() {
   });
   const [ui, setUi]           = useState<SurvivalState>(stateRef.current);
   const [interaction, setInteraction] = useState('');
+  const [collectTarget, setCollectTarget] = useState<CollectButtonTarget | null>(null);
   const [showQuests, setShowQuests]   = useState(false);
   const [buildMode, setBuildMode] = useState(false);
   const [buildMaterial, setBuildMaterial] = useState<BuildingMaterial>('stone');
@@ -1131,30 +1134,78 @@ export default function BatmosGame() {
       const sQ = st.quests.find(q => q.id==='survive');
       if (sQ && !sQ.done) { sQ.progress = Math.min(sQ.target, sQ.progress+dt); if (sQ.progress>=sQ.target) sQ.done=true; st.surviveTimer=sQ.progress; }
 
-      // ── INTERACTION HINTS ────────────────────────
+      // ── COLLECT BUTTON TARGET ────────────────────
+      let collectWorldPos: THREE.Vector3 | null = null;
+      let collectAction: CollectibleAction | null = null;
+      let nearestFoodDistance = CFG.EAT_RANGE;
+      for (const food of t.foods) {
+        if (food.eaten) continue;
+        const distance = t.playerPos.distanceTo(food.pos);
+        if (distance < nearestFoodDistance) {
+          nearestFoodDistance = distance;
+          collectWorldPos = food.pos.clone();
+          collectWorldPos.y += food.kind === 'meat' ? 0.75 : 1.0;
+          collectAction = { kind: 'food', foodId: food.id };
+        }
+      }
+
+      if (!collectWorldPos) {
+        let waterPoint: { x: number; z: number } | null = null;
+        const currentGround = terrainH(t.playerPos.x, t.playerPos.z);
+        if (currentGround < CFG.WATER_LEVEL + 1.5) {
+          waterPoint = { x: t.playerPos.x, z: t.playerPos.z };
+        } else {
+          for (let angleIndex = 0; angleIndex < 8; angleIndex++) {
+            const angle = (angleIndex / 8) * Math.PI * 2;
+            const x = t.playerPos.x + Math.cos(angle) * CFG.WATER_DRINK_RANGE;
+            const z = t.playerPos.z + Math.sin(angle) * CFG.WATER_DRINK_RANGE;
+            if (terrainH(x, z) < CFG.WATER_LEVEL + 0.3) {
+              waterPoint = { x, z };
+              break;
+            }
+          }
+        }
+
+        if (waterPoint) {
+          collectWorldPos = new THREE.Vector3(
+            waterPoint.x,
+            CFG.WATER_LEVEL + 0.55,
+            waterPoint.z,
+          );
+          collectAction = { kind: 'water' };
+        }
+      }
+
+      if (collectWorldPos && collectAction) {
+        const projected = collectWorldPos.project(t.camera);
+        const isVisible = projected.z > -1 && projected.z < 1
+          && projected.x >= -1 && projected.x <= 1
+          && projected.y >= -1 && projected.y <= 1;
+        if (isVisible) {
+          const nextTarget: CollectButtonTarget = {
+            x: ((projected.x + 1) / 2) * window.innerWidth,
+            y: ((1 - projected.y) / 2) * window.innerHeight,
+            action: collectAction,
+          };
+          setCollectTarget(previous => previous
+            && previous.action.kind === nextTarget.action.kind
+            && (previous.action.kind !== 'food'
+              || (nextTarget.action.kind === 'food' && previous.action.foodId === nextTarget.action.foodId))
+            && Math.abs(previous.x - nextTarget.x) < 1.5
+            && Math.abs(previous.y - nextTarget.y) < 1.5
+            ? previous
+            : nextTarget);
+        } else {
+          setCollectTarget(previous => previous === null ? previous : null);
+        }
+      } else {
+        setCollectTarget(previous => previous === null ? previous : null);
+      }
+
+      // ── OTHER INTERACTION HINTS ───────────────────
       let hint = '';
-      let nearbyMeat = false;
-      let nearbyFood = false;
-      for (const f of t.foods) {
-        if (!f.eaten && t.playerPos.distanceTo(f.pos) < CFG.EAT_RANGE) {
-          if (f.kind==='meat') nearbyMeat=true;
-          else nearbyFood=true;
-        }
-      }
-      if (nearbyMeat) hint='🥩 اضغط زر التفاعل لجمع اللحم';
-      else if (nearbyFood) hint='اضغط زر التفاعل 🍃';
-      if (!hint) {
-        let nearWater = false;
-        const cgY = terrainH(t.playerPos.x, t.playerPos.z);
-        if (cgY < CFG.WATER_LEVEL+1.5) nearWater = true;
-        for (let a2=0; a2<8 && !nearWater; a2++) {
-          const ang=(a2/8)*Math.PI*2;
-          if (terrainH(t.playerPos.x+Math.cos(ang)*CFG.WATER_DRINK_RANGE, t.playerPos.z+Math.sin(ang)*CFG.WATER_DRINK_RANGE) < CFG.WATER_LEVEL+0.3) nearWater=true;
-        }
-        if (nearWater) hint='اضغط زر التفاعل للشرب واستعادة القوة 💧';
-      }
       if (!hint && t.mateBot && t.mateBot.alive && st.allQuestsDone) {
-        if (t.playerPos.distanceTo(t.mateBot.pos) < CFG.MATE_INTERACT_DIST+1) hint='اضغط زر التفاعل 💚';
+        if (t.playerPos.distanceTo(t.mateBot.pos) < CFG.MATE_INTERACT_DIST+1) hint='اضغط F للتفاعل 💚';
       } else if (!hint && t.mateBot && t.mateBot.alive && !st.allQuestsDone) {
         if (t.playerPos.distanceTo(t.mateBot.pos) < CFG.MATE_INTERACT_DIST) {
           const mQ = st.quests.find(q=>q.id==='mate');
@@ -1315,13 +1366,17 @@ export default function BatmosGame() {
   }, []);
 
   // ── INTERACTION HANDLER ───────────────────────────────
-  const handleInteract = useCallback(() => {
+  const handleInteract = useCallback((target?: CollectibleAction) => {
     const t = threeRef.current;
     const st = stateRef.current;
     if (!t || st.phase !== 'playing') return;
     const isNearby = (food: FoodNode) => !food.eaten && t.playerPos.distanceTo(food.pos) < CFG.EAT_RANGE;
-    const food = t.foods.find(item => item.kind==='meat' && isNearby(item))
-      ?? t.foods.find(item => item.kind!=='meat' && isNearby(item));
+    const food = target?.kind === 'food'
+      ? t.foods.find(item => item.id === target.foodId && isNearby(item))
+      : target?.kind === 'water'
+        ? undefined
+        : t.foods.find(item => item.kind==='meat' && isNearby(item))
+          ?? t.foods.find(item => item.kind!=='meat' && isNearby(item));
     if (food) {
       food.eaten=true;
       food.mesh.visible=false;
@@ -1337,6 +1392,7 @@ export default function BatmosGame() {
       const eQ=st.quests.find(q=>q.id==='eat'); if (eQ&&!eQ.done) { eQ.progress=Math.min(eQ.target,eQ.progress+1); if (eQ.progress>=eQ.target) eQ.done=true; }
       setUi({...st}); return;
     }
+    if (target?.kind === 'food') return;
     const curGY=terrainH(t.playerPos.x,t.playerPos.z);
     let nearWater=curGY<CFG.WATER_LEVEL+1.5;
     if (!nearWater) for (let a=0;a<8;a++) { const ang=(a/8)*Math.PI*2; if (terrainH(t.playerPos.x+Math.cos(ang)*CFG.WATER_DRINK_RANGE,t.playerPos.z+Math.sin(ang)*CFG.WATER_DRINK_RANGE)<CFG.WATER_LEVEL+0.3) { nearWater=true; break; } }
@@ -1759,6 +1815,7 @@ export default function BatmosGame() {
     setJoystickKnob({x:0,y:0});
     setShowQuests(false);
     setInteraction('');
+    setCollectTarget(null);
     startGame('human', gender);
   }, [startGame]);
 
@@ -1810,13 +1867,15 @@ export default function BatmosGame() {
         <>
           <div className="hud">
             {/* Power only — top left */}
-            <div className="survival-panel hud-panel">
-              <div className="animal-id">{aDef.icon} {aDef.nameAr} — {ui.gender==='male'?'♂':'♀'}</div>
-              <div className="bar-row">
-                <span className="bar-label-txt">❤️ القوة</span>
-                <div className="bar-track"><div className="bar-fill bar-power" style={{ width:`${ui.power}%`, background:ui.power<25?'#ff3333':ui.power<50?'#ffaa00':'#44dd44' }}/></div>
-                <span className="bar-val">{Math.round(ui.power)}%</span>
-              </div>
+            <div
+              className="survival-panel"
+              role="progressbar"
+              aria-label="القوة"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(ui.power)}
+            >
+              <div className="bar-fill bar-power" style={{ width:`${ui.power}%`, background:ui.power<25?'#ff3333':ui.power<50?'#ffaa00':'#44dd44' }}/>
             </div>
 
             <div className="resource-panel hud-panel">
@@ -1835,6 +1894,21 @@ export default function BatmosGame() {
             {/* Controls hint (keyboard) */}
             <div className="controls-hint">WASD حركة · Shift أو دفع العصا للأعلى للركض · Space قفز · اسحب الكاميرا · B بناء · E فأس · F تفاعل/شرب · R تناول اللحم · Q مهام</div>
           </div>
+
+          {collectTarget && (
+            <button
+              type="button"
+              className="collect-button"
+              style={{ left: collectTarget.x, top: collectTarget.y }}
+              onPointerDown={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                handleInteract(collectTarget.action);
+              }}
+            >
+              تحصيل
+            </button>
+          )}
 
           {/* ── MINI COMPASS ─────────────────────────── */}
           <div className="mini-compass">
@@ -1887,10 +1961,6 @@ export default function BatmosGame() {
               className="action-btn btn-jump"
               onTouchStart={e => { e.preventDefault(); handleJump(); }}
             ><span>⬆️</span><span>قفز</span></button>
-            <button
-              className="action-btn btn-interact"
-              onTouchStart={e => { e.preventDefault(); handleInteract(); }}
-            ><span>🖐️</span><span>تفاعل</span></button>
             <button
               className="action-btn btn-meat"
               onPointerDown={e => { e.preventDefault(); handleEatMeat(); }}
