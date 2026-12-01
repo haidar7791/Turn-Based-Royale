@@ -64,7 +64,7 @@ interface FoodNode {
   id: number; mesh: THREE.Mesh; pos: THREE.Vector3;
   kind: 'grass' | 'meat' | 'berry'; eaten: boolean; respawn: number; respawnable: boolean;
 }
-type CollectibleAction = { kind: 'food'; foodId: number } | { kind: 'water' };
+type CollectibleAction = { kind: 'food'; foodId: number };
 type CollectButtonTarget = { x: number; y: number; action: CollectibleAction };
 interface QuestStep {
   id: string; textAr: string; target: number; progress: number; done: boolean;
@@ -1149,33 +1149,6 @@ export default function BatmosGame() {
         }
       }
 
-      if (!collectWorldPos) {
-        let waterPoint: { x: number; z: number } | null = null;
-        const currentGround = terrainH(t.playerPos.x, t.playerPos.z);
-        if (currentGround < CFG.WATER_LEVEL + 1.5) {
-          waterPoint = { x: t.playerPos.x, z: t.playerPos.z };
-        } else {
-          for (let angleIndex = 0; angleIndex < 8; angleIndex++) {
-            const angle = (angleIndex / 8) * Math.PI * 2;
-            const x = t.playerPos.x + Math.cos(angle) * CFG.WATER_DRINK_RANGE;
-            const z = t.playerPos.z + Math.sin(angle) * CFG.WATER_DRINK_RANGE;
-            if (terrainH(x, z) < CFG.WATER_LEVEL + 0.3) {
-              waterPoint = { x, z };
-              break;
-            }
-          }
-        }
-
-        if (waterPoint) {
-          collectWorldPos = new THREE.Vector3(
-            waterPoint.x,
-            CFG.WATER_LEVEL + 0.55,
-            waterPoint.z,
-          );
-          collectAction = { kind: 'water' };
-        }
-      }
-
       if (collectWorldPos && collectAction) {
         const projected = collectWorldPos.project(t.camera);
         const isVisible = projected.z > -1 && projected.z < 1
@@ -1371,12 +1344,10 @@ export default function BatmosGame() {
     const st = stateRef.current;
     if (!t || st.phase !== 'playing') return;
     const isNearby = (food: FoodNode) => !food.eaten && t.playerPos.distanceTo(food.pos) < CFG.EAT_RANGE;
-    const food = target?.kind === 'food'
+    const food = target
       ? t.foods.find(item => item.id === target.foodId && isNearby(item))
-      : target?.kind === 'water'
-        ? undefined
-        : t.foods.find(item => item.kind==='meat' && isNearby(item))
-          ?? t.foods.find(item => item.kind!=='meat' && isNearby(item));
+      : t.foods.find(item => item.kind==='meat' && isNearby(item))
+        ?? t.foods.find(item => item.kind!=='meat' && isNearby(item));
     if (food) {
       food.eaten=true;
       food.mesh.visible=false;
@@ -1392,10 +1363,20 @@ export default function BatmosGame() {
       const eQ=st.quests.find(q=>q.id==='eat'); if (eQ&&!eQ.done) { eQ.progress=Math.min(eQ.target,eQ.progress+1); if (eQ.progress>=eQ.target) eQ.done=true; }
       setUi({...st}); return;
     }
-    if (target?.kind === 'food') return;
-    const curGY=terrainH(t.playerPos.x,t.playerPos.z);
-    let nearWater=curGY<CFG.WATER_LEVEL+1.5;
-    if (!nearWater) for (let a=0;a<8;a++) { const ang=(a/8)*Math.PI*2; if (terrainH(t.playerPos.x+Math.cos(ang)*CFG.WATER_DRINK_RANGE,t.playerPos.z+Math.sin(ang)*CFG.WATER_DRINK_RANGE)<CFG.WATER_LEVEL+0.3) { nearWater=true; break; } }
+    if (target) return;
+    const currentGround = terrainH(t.playerPos.x, t.playerPos.z);
+    let nearWater = currentGround < CFG.WATER_LEVEL + 1.5;
+    if (!nearWater) {
+      for (let angleIndex = 0; angleIndex < 8; angleIndex++) {
+        const angle = (angleIndex / 8) * Math.PI * 2;
+        const waterX = t.playerPos.x + Math.cos(angle) * CFG.WATER_DRINK_RANGE;
+        const waterZ = t.playerPos.z + Math.sin(angle) * CFG.WATER_DRINK_RANGE;
+        if (terrainH(waterX, waterZ) < CFG.WATER_LEVEL + 0.3) {
+          nearWater = true;
+          break;
+        }
+      }
+    }
     if (nearWater) {
       st.power=Math.min(100,st.power+CFG.DRINK_POWER);
       const dQ=st.quests.find(q=>q.id==='drink'); if (dQ&&!dQ.done) { dQ.progress=Math.min(dQ.target,dQ.progress+1); if (dQ.progress>=dQ.target) dQ.done=true; }
