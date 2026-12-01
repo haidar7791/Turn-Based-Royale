@@ -1819,14 +1819,6 @@ export default function BatmosGame() {
               </div>
             </div>
 
-            {/* Quest badge — top center */}
-            <div className="quest-badge hud-panel">
-              <span>📋 المهام: {questsDoneCount} / {ui.quests.length}</span>
-              {ui.allQuestsDone && <span className="quest-done-badge">✅ جاهز للتزاوج!</span>}
-            </div>
-
-            {/* Timer — top right */}
-            <div className="timer-panel hud-panel">⏱ {Math.floor(ui.elapsed/60)}:{String(Math.floor(ui.elapsed%60)).padStart(2,'0')}</div>
             <div className="resource-panel hud-panel">
               <span>🪵 {ui.wood}</span>
               <span>🪨 {ui.stone}</span>

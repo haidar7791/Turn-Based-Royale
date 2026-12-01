@@ -93,27 +93,10 @@ canvas#game-canvas {
 .bar-fill { height: 100%; border-radius: 4px; transition: width 0.35s ease, background 0.5s ease; }
 .bar-val { font-size: 10px; color: #666; min-width: 30px; text-align: left; }
 
-/* Quest badge — top center */
-.quest-badge {
-  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
-  text-align: center; font-size: 13px; min-width: 180px;
-}
-.quest-done-badge {
-  display: block; color: #44ff88; font-size: 12px;
-  animation: pulse-green 1s infinite;
-  margin-top: 2px;
-}
 @keyframes pulse-green { 0%,100%{opacity:1;} 50%{opacity:0.5;} }
-.quest-hint { font-size: 10px; color: #445; margin-top: 3px; }
 
-/* Timer — top right */
-.timer-panel {
-  position: absolute; top: 12px; right: 12px;
-  font-size: 15px; font-weight: bold; color: #aaa;
-  font-family: 'Courier New', monospace;
-}
 .resource-panel {
-  position: absolute; top: 57px; right: 12px;
+  position: absolute; top: 12px; right: 12px;
   display: flex; align-items: center; gap: 12px;
   color: #fff; font-size: 13px; font-weight: 700;
 }
@@ -179,7 +162,7 @@ canvas#game-canvas {
 ═══════════════════════════════════════════ */
 .joystick-zone {
   position: absolute;
-  bottom: 28px; left: 20px;
+  bottom: 50px; left: 20px;
   z-index: 30;
   pointer-events: all;
   touch-action: none;
