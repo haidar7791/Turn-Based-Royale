@@ -214,17 +214,36 @@ function normalizeBuildingTarget(target: BuildingTarget, material: BuildingMater
   };
 }
 
-function normalizeDoorTarget(target: BuildingTarget): BuildingTarget {
-  const gridX = Math.round(target.gridX);
-  const gridZ = Math.round(target.gridZ);
-  return {
-    gridX,
-    gridZ,
-    level: 0,
-    x: gridX,
-    y: terrainH(gridX, gridZ) + WOODEN_DOOR_HEIGHT / 2,
-    z: gridZ,
-  };
+function normalizeDoorTarget(
+  target: BuildingTarget,
+  yaw: number,
+  blocks: BuildingBlock[],
+): BuildingTarget {
+  const widthRunsAlongX = Math.abs(Math.round(Math.cos(yaw))) === 1;
+  const widthGrid = widthRunsAlongX ? target.gridX : target.gridZ;
+  const depthGrid = widthRunsAlongX ? target.gridZ : target.gridX;
+  const primaryWidthCenter = Math.floor(widthGrid) + 0.5;
+  const candidates = [primaryWidthCenter, primaryWidthCenter - 1].map(widthCenter => {
+    const gridX = widthRunsAlongX ? widthCenter : Math.round(depthGrid);
+    const gridZ = widthRunsAlongX ? Math.round(depthGrid) : widthCenter;
+    return {
+      gridX,
+      gridZ,
+      level: 0,
+      x: gridX,
+      y: terrainH(gridX, gridZ) + WOODEN_DOOR_HEIGHT / 2,
+      z: gridZ,
+    };
+  });
+  const doorSizeX = widthRunsAlongX ? WOODEN_DOOR_WIDTH : WOODEN_DOOR_DEPTH;
+  const doorSizeZ = widthRunsAlongX ? WOODEN_DOOR_DEPTH : WOODEN_DOOR_WIDTH;
+  const preferredTarget = candidates.find(candidate => !blocks.some(block =>
+    Math.abs(block.x - candidate.x) < (block.sizeX + doorSizeX) / 2 - 0.01 &&
+    Math.abs(block.z - candidate.z) < (block.sizeZ + doorSizeZ) / 2 - 0.01 &&
+    candidate.y - WOODEN_DOOR_HEIGHT / 2 < block.y + block.sizeY / 2 - 0.02 &&
+    candidate.y + WOODEN_DOOR_HEIGHT / 2 > block.y - block.sizeY / 2 + 0.02,
+  ));
+  return preferredTarget ?? candidates[0];
 }
 
 function getDoorPlacementIssue(
@@ -232,59 +251,39 @@ function getDoorPlacementIssue(
   yaw: number,
   blocks: BuildingBlock[],
   doors: WoodenDoor[],
-  farms: FarmPlot[],
-  harvestables: Harvestable[],
-  playerPos: THREE.Vector3,
   wood: number,
 ): string | null {
-  if (Math.abs(target.x) > CFG.MAP_SIZE / 2 - 5 || Math.abs(target.z) > CFG.MAP_SIZE / 2 - 5) {
-    return 'اختر فتحة داخل حدود العالم';
+  const widthRunsAlongX = Math.abs(Math.round(Math.cos(yaw))) === 1;
+  const doorSizeX = widthRunsAlongX ? WOODEN_DOOR_WIDTH : WOODEN_DOOR_DEPTH;
+  const doorSizeZ = widthRunsAlongX ? WOODEN_DOOR_DEPTH : WOODEN_DOOR_WIDTH;
+  const halfDoorX = doorSizeX / 2;
+  const halfDoorZ = doorSizeZ / 2;
+
+  if (
+    Math.abs(target.x) + halfDoorX > CFG.MAP_SIZE / 2 - 5 ||
+    Math.abs(target.z) + halfDoorZ > CFG.MAP_SIZE / 2 - 5
+  ) {
+    return 'اختر مكاناً داخل حدود العالم';
   }
   if (terrainH(target.x, target.z) < CFG.WATER_LEVEL + 0.5) return 'اختر أرضاً جافة لوضع الباب';
-  if (Math.hypot(target.x - playerPos.x, target.z - playerPos.z) > 8) return 'اقترب أكثر من مكان البناء';
   if (wood < WOODEN_DOOR_COST) return `تحتاج ${WOODEN_DOOR_COST} قطع خشب للباب`;
 
-  const widthAxisX = Math.round(Math.cos(yaw));
-  const widthAxisZ = Math.round(-Math.sin(yaw));
-  const hasSideSupport = (side: number) => blocks.some(block =>
-    block.material === 'stone' &&
-    block.level === 0 &&
-    Math.abs(block.gridX - (target.gridX + widthAxisX * side * 2)) < 0.25 &&
-    Math.abs(block.gridZ - (target.gridZ + widthAxisZ * side * 2)) < 0.25,
-  );
-  if (!hasSideSupport(-1) || !hasSideSupport(1)) {
-    return 'اترك فتحة بعرض طوبتين بين جدارين حجريين لوضع الباب';
-  }
-
   if (blocks.some(block =>
-    Math.abs(block.x - target.x) < (block.sizeX + WOODEN_DOOR_WIDTH) / 2 - 0.02 &&
-    Math.abs(block.z - target.z) < (block.sizeZ + 0.14) / 2 - 0.02 &&
+    Math.abs(block.x - target.x) < (block.sizeX + doorSizeX) / 2 - 0.01 &&
+    Math.abs(block.z - target.z) < (block.sizeZ + doorSizeZ) / 2 - 0.01 &&
     target.y - WOODEN_DOOR_HEIGHT / 2 < block.y + block.sizeY / 2 - 0.02 &&
     target.y + WOODEN_DOOR_HEIGHT / 2 > block.y - block.sizeY / 2 + 0.02,
-  )) return 'أخلِ فتحة الباب من قطع البناء';
+  )) return 'أخلِ مساحة الباب من الطوب المتداخل معه';
 
-  if (doors.some(door => Math.hypot(door.x - target.x, door.z - target.z) < WOODEN_DOOR_WIDTH)) {
+  if (doors.some(door => {
+    const existingRunsAlongX = Math.abs(Math.round(Math.cos(door.yaw))) === 1;
+    const existingSizeX = existingRunsAlongX ? WOODEN_DOOR_WIDTH : WOODEN_DOOR_DEPTH;
+    const existingSizeZ = existingRunsAlongX ? WOODEN_DOOR_DEPTH : WOODEN_DOOR_WIDTH;
+    return Math.abs(door.x - target.x) < (existingSizeX + doorSizeX) / 2 - 0.01 &&
+      Math.abs(door.z - target.z) < (existingSizeZ + doorSizeZ) / 2 - 0.01;
+  })) {
     return 'يوجد باب قريب من هذه الفتحة';
   }
-  if (farms.some(farm => Math.hypot(farm.pos.x - target.x, farm.pos.z - target.z) < 1.6)) {
-    return 'أبعد الباب قليلاً عن المحاصيل';
-  }
-  if (harvestables.some(node =>
-    node.alive && Math.hypot(node.pos.x - target.x, node.pos.z - target.z) < 0.85 + node.collisionRadius,
-  )) return 'اختر فتحة بعيدة عن الأشجار والصخور';
-
-  const playerFeet = playerPos.y - ANIMALS.human.eyeH;
-  const dx = playerPos.x - target.x;
-  const dz = playerPos.z - target.z;
-  const localX = dx * Math.cos(yaw) - dz * Math.sin(yaw);
-  const localZ = dx * Math.sin(yaw) + dz * Math.cos(yaw);
-  const closestX = Math.max(-WOODEN_DOOR_WIDTH / 2, Math.min(localX, WOODEN_DOOR_WIDTH / 2));
-  const closestZ = Math.max(-WOODEN_DOOR_DEPTH / 2, Math.min(localZ, WOODEN_DOOR_DEPTH / 2));
-  if (
-    playerFeet < terrainH(target.x, target.z) + WOODEN_DOOR_HEIGHT &&
-    playerFeet + 1.9 > terrainH(target.x, target.z) &&
-    Math.hypot(localX - closestX, localZ - closestZ) < PLAYER_COLLISION_RADIUS
-  ) return 'تحرك قليلاً قبل وضع الباب';
   return null;
 }
 
@@ -432,6 +431,7 @@ function getBuildingPlacementIssue(
   target: BuildingTarget,
   material: Exclude<BuildingMaterial, 'door'>,
   blocks: BuildingBlock[],
+  doors: WoodenDoor[],
   harvestables: Harvestable[],
   playerPos: THREE.Vector3,
   wood: number,
@@ -470,6 +470,19 @@ function getBuildingPlacementIssue(
     return overlapsFootprint && overlapsHeight;
   })) {
     return 'هذه الخانة مشغولة بقطعة أخرى';
+  }
+  if (doors.some(door => {
+    const widthRunsAlongX = Math.abs(Math.round(Math.cos(door.yaw))) === 1;
+    const doorSizeX = widthRunsAlongX ? WOODEN_DOOR_WIDTH : WOODEN_DOOR_DEPTH;
+    const doorSizeZ = widthRunsAlongX ? WOODEN_DOOR_DEPTH : WOODEN_DOOR_WIDTH;
+    return (
+      Math.abs(door.x - target.x) < (doorSizeX + sizeX) / 2 - 0.01 &&
+      Math.abs(door.z - target.z) < (doorSizeZ + sizeZ) / 2 - 0.01 &&
+      targetBottom < door.groundY + WOODEN_DOOR_HEIGHT - 0.02 &&
+      targetTop > door.groundY + 0.02
+    );
+  })) {
+    return 'اترك مساحة إطار الباب خالية من الطوب';
   }
   if (harvestables.some(node =>
     node.alive &&
@@ -1652,25 +1665,26 @@ export default function BatmosGame() {
           const rawTarget = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, t.buildPointer);
           const material = buildMaterialRef.current;
           const isDoor = material === 'door';
+          const doorYaw = Math.round(t.camYaw / (Math.PI / 2)) * (Math.PI / 2);
           t.buildTarget = rawTarget
-            ? isDoor ? normalizeDoorTarget(rawTarget) : normalizeBuildingTarget(rawTarget, material)
+            ? isDoor
+              ? normalizeDoorTarget(rawTarget, doorYaw, t.buildingBlocks)
+              : normalizeBuildingTarget(rawTarget, material)
             : null;
           if (t.buildTarget) {
-            const doorYaw = Math.round(t.camYaw / (Math.PI / 2)) * (Math.PI / 2);
             const issue = isDoor
               ? getDoorPlacementIssue(
-                t.buildTarget, doorYaw, t.buildingBlocks, t.doors, t.farmPlots,
-                t.harvestables, t.playerPos, st.wood,
+                t.buildTarget, doorYaw, t.buildingBlocks, t.doors, st.wood,
               )
               : getBuildingPlacementIssue(
-                t.buildTarget, material, t.buildingBlocks, t.harvestables,
+                t.buildTarget, material, t.buildingBlocks, t.doors, t.harvestables,
                 t.playerPos, st.wood, st.stone,
               );
             const isRoof = material === 'wood';
             t.buildingPreview.scale.set(
-              isDoor ? 0.9 : isRoof ? ROOF_SIZE : 1,
+              isDoor ? WOODEN_DOOR_WIDTH : isRoof ? ROOF_SIZE : 1,
               isDoor ? WOODEN_DOOR_HEIGHT : isRoof ? ROOF_THICKNESS : 1,
-              isDoor ? 0.14 : isRoof ? ROOF_SIZE : 1,
+              isDoor ? WOODEN_DOOR_DEPTH : isRoof ? ROOF_SIZE : 1,
             );
             t.buildingPreview.position.set(
               t.buildTarget.x,
@@ -2410,16 +2424,15 @@ export default function BatmosGame() {
     const st = stateRef.current;
     if (!t || st.phase !== 'playing' || !buildModeRef.current) return;
     if (!rawTarget) {
-      st.resourceNotice = 'وجّه المؤشر إلى الفتحة بين الجدارين';
+      st.resourceNotice = 'وجّه المؤشر إلى مكان جاف لوضع الباب';
       st.resourceNoticeTimer = 2;
       setUi({ ...st });
       return;
     }
-    const target = normalizeDoorTarget(rawTarget);
     const yaw = Math.round(t.camYaw / (Math.PI / 2)) * (Math.PI / 2);
+    const target = normalizeDoorTarget(rawTarget, yaw, t.buildingBlocks);
     const issue = getDoorPlacementIssue(
-      target, yaw, t.buildingBlocks, t.doors, t.farmPlots,
-      t.harvestables, t.playerPos, st.wood,
+      target, yaw, t.buildingBlocks, t.doors, st.wood,
     );
     if (issue) {
       st.resourceNotice = issue;
@@ -2446,10 +2459,9 @@ export default function BatmosGame() {
         setDoorError('الرمزان غير متطابقين');
         return;
       }
-      const target = normalizeDoorTarget(dialog.target);
+      const target = normalizeDoorTarget(dialog.target, dialog.yaw, t.buildingBlocks);
       const issue = getDoorPlacementIssue(
-        target, dialog.yaw, t.buildingBlocks, t.doors, t.farmPlots,
-        t.harvestables, t.playerPos, st.wood,
+        target, dialog.yaw, t.buildingBlocks, t.doors, st.wood,
       );
       if (issue) {
         setDoorError(issue);
@@ -2508,7 +2520,7 @@ export default function BatmosGame() {
     }
     target = normalizeBuildingTarget(target, material);
     const issue = getBuildingPlacementIssue(
-      target, material, t.buildingBlocks, t.harvestables, t.playerPos, st.wood, st.stone,
+      target, material, t.buildingBlocks, t.doors, t.harvestables, t.playerPos, st.wood, st.stone,
     );
     if (issue) {
       st.resourceNotice = issue;
@@ -3117,7 +3129,7 @@ export default function BatmosGame() {
                 <p>
                   {buildAction === 'place'
                     ? buildMaterial === 'door'
-                      ? `ضع الباب في خانة فارغة بين جدارين حجريين؛ اتجاهه حسب الكاميرا ويستهلك ${WOODEN_DOOR_COST} خشب.`
+                      ? `ضع الباب على أرض جافة؛ لا يحتاج إلى جدار مسبقاً ويمكنك بناء الجدار حوله لاحقاً. اتجاهه حسب الكاميرا ويستهلك ${WOODEN_DOOR_COST} خشب.`
                       : `انقر لوضع القطعة؛ السقف الخشبي بقياس 4 × 4 ويستهلك ${ROOF_WOOD_COST} خشباً. اترك فتحة للدخول.`
                     : 'انقر على القطعة المظللة بالأحمر لهدمها واستعادة موادها.'}
                 </p>
