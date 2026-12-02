@@ -7,6 +7,15 @@ import StorePanel, {
   type MarketInventory,
   type MarketOffer,
 } from './StorePanel';
+import {
+  animateWoodenDoor,
+  createWoodenDoor,
+  disposeWoodenDoor,
+  isBlockedByWoodenDoor,
+  WOODEN_DOOR_COST,
+  WOODEN_DOOR_HEIGHT,
+  type WoodenDoor,
+} from './woodenDoor';
 
 // ══════════════════════════════════════════════════════════
 //  PLAYABLE CHARACTERS AND ANIMALS
@@ -151,7 +160,7 @@ interface Harvestable {
   alive: boolean; hitTimer: number; collisionRadius: number;
   baseRotation: THREE.Euler; baseScale: THREE.Vector3;
 }
-type BuildingMaterial = 'stone' | 'wood';
+type BuildingMaterial = 'stone' | 'wood' | 'door';
 type BuildingAction = 'place' | 'demolish';
 const ROOF_SIZE = 4;
 const ROOF_THICKNESS = 0.14;
@@ -161,12 +170,15 @@ interface BuildingTarget {
   x: number; y: number; z: number;
 }
 interface BuildingBlock extends BuildingTarget {
-  id: number; material: BuildingMaterial; mesh: THREE.Mesh;
+  id: number; material: 'stone' | 'wood'; mesh: THREE.Mesh;
   sizeX: number; sizeY: number; sizeZ: number;
 }
 interface BuildingDebris {
   mesh: THREE.Mesh; velocity: THREE.Vector3; life: number;
 }
+type DoorDialog =
+  | { mode: 'setup'; target: BuildingTarget; yaw: number }
+  | { mode: 'unlock'; doorId: number };
 
 // ══════════════════════════════════════════════════════════
 //  TERRAIN NOISE
@@ -192,6 +204,76 @@ function normalizeBuildingTarget(target: BuildingTarget, material: BuildingMater
     z:gridZ,
     y:terrainH(gridX, gridZ) + target.level + ROOF_THICKNESS / 2,
   };
+}
+
+function normalizeDoorTarget(target: BuildingTarget): BuildingTarget {
+  const gridX = Math.round(target.gridX);
+  const gridZ = Math.round(target.gridZ);
+  return {
+    gridX,
+    gridZ,
+    level: 0,
+    x: gridX,
+    y: terrainH(gridX, gridZ) + WOODEN_DOOR_HEIGHT / 2,
+    z: gridZ,
+  };
+}
+
+function getDoorPlacementIssue(
+  target: BuildingTarget,
+  yaw: number,
+  blocks: BuildingBlock[],
+  doors: WoodenDoor[],
+  farms: FarmPlot[],
+  harvestables: Harvestable[],
+  playerPos: THREE.Vector3,
+  wood: number,
+): string | null {
+  if (Math.abs(target.x) > CFG.MAP_SIZE / 2 - 5 || Math.abs(target.z) > CFG.MAP_SIZE / 2 - 5) {
+    return 'اختر فتحة داخل حدود العالم';
+  }
+  if (terrainH(target.x, target.z) < CFG.WATER_LEVEL + 0.5) return 'اختر أرضاً جافة لوضع الباب';
+  if (Math.hypot(target.x - playerPos.x, target.z - playerPos.z) > 8) return 'اقترب أكثر من مكان البناء';
+  if (wood < WOODEN_DOOR_COST) return `تحتاج ${WOODEN_DOOR_COST} قطع خشب للباب`;
+
+  const widthAxisX = Math.round(Math.cos(yaw));
+  const widthAxisZ = Math.round(-Math.sin(yaw));
+  const hasSideSupport = (side: number) => blocks.some(block =>
+    block.material === 'stone' &&
+    block.level === 0 &&
+    Math.abs(block.gridX - (target.gridX + widthAxisX * side)) < 0.25 &&
+    Math.abs(block.gridZ - (target.gridZ + widthAxisZ * side)) < 0.25,
+  );
+  if (!hasSideSupport(-1) || !hasSideSupport(1)) {
+    return 'اترك فتحة بعرض خانة بين جدارين حجريين لوضع الباب';
+  }
+
+  if (blocks.some(block =>
+    Math.abs(block.x - target.x) < (block.sizeX + 0.9) / 2 - 0.02 &&
+    Math.abs(block.z - target.z) < (block.sizeZ + 0.14) / 2 - 0.02 &&
+    target.y - WOODEN_DOOR_HEIGHT / 2 < block.y + block.sizeY / 2 - 0.02 &&
+    target.y + WOODEN_DOOR_HEIGHT / 2 > block.y - block.sizeY / 2 + 0.02,
+  )) return 'أخلِ فتحة الباب من قطع البناء';
+
+  if (doors.some(door => Math.hypot(door.x - target.x, door.z - target.z) < 0.9)) {
+    return 'يوجد باب قريب من هذه الفتحة';
+  }
+  if (farms.some(farm => Math.hypot(farm.pos.x - target.x, farm.pos.z - target.z) < 1.6)) {
+    return 'أبعد الباب قليلاً عن المحاصيل';
+  }
+  if (harvestables.some(node =>
+    node.alive && Math.hypot(node.pos.x - target.x, node.pos.z - target.z) < 0.85 + node.collisionRadius,
+  )) return 'اختر فتحة بعيدة عن الأشجار والصخور';
+
+  const playerFeet = playerPos.y - ANIMALS.human.eyeH;
+  const closestX = Math.max(target.x - 0.5, Math.min(playerPos.x, target.x + 0.5));
+  const closestZ = Math.max(target.z - 0.5, Math.min(playerPos.z, target.z + 0.5));
+  if (
+    playerFeet < terrainH(target.x, target.z) + WOODEN_DOOR_HEIGHT &&
+    playerFeet + 1.9 > terrainH(target.x, target.z) &&
+    Math.hypot(playerPos.x - closestX, playerPos.z - closestZ) < PLAYER_COLLISION_RADIUS
+  ) return 'تحرك قليلاً قبل وضع الباب';
+  return null;
 }
 
 const PLAYER_COLLISION_RADIUS = 0.4;
@@ -223,6 +305,7 @@ function moveWithWorldCollision(
   dz: number,
   harvestables: Harvestable[],
   buildingBlocks: BuildingBlock[],
+  doors: WoodenDoor[],
   eyeHeight: number,
 ): void {
   const distance = Math.hypot(dx, dz);
@@ -232,7 +315,10 @@ function moveWithWorldCollision(
   const feetY = position.y - eyeHeight;
   const isBlocked = (nextX: number, nextZ: number) =>
     isBlockedByHarvestable(nextX, nextZ, harvestables) ||
-    isBlockedByBuilding(nextX, nextZ, feetY, buildingBlocks);
+    isBlockedByBuilding(nextX, nextZ, feetY, buildingBlocks) ||
+    doors.some(door => isBlockedByWoodenDoor(
+      door, nextX, nextZ, feetY, feetY + 1.9, PLAYER_COLLISION_RADIUS,
+    ));
   for (let i = 0; i < steps; i++) {
     if (!isBlocked(x + stepX, z)) x += stepX;
     if (!isBlocked(x, z + stepZ)) z += stepZ;
@@ -282,7 +368,7 @@ function findBuildingTarget(
 
 function getBuildingPlacementIssue(
   target: BuildingTarget,
-  material: BuildingMaterial,
+  material: Exclude<BuildingMaterial, 'door'>,
   blocks: BuildingBlock[],
   harvestables: Harvestable[],
   playerPos: THREE.Vector3,
@@ -494,37 +580,114 @@ function makeFarmMesh(kind: FarmKind): THREE.Group {
 
   if (kind === 'apple' || kind === 'orange' || kind === 'lemon') {
     add(root, new THREE.CylinderGeometry(0.18, 0.27, 1.8, 7), mat(0x684427), 0, 0.9, 0);
-    add(root, new THREE.SphereGeometry(1.05, 9, 7), mat(kind === 'apple' ? 0x3e792f : 0x4c8433), 0, 2.1, 0);
-    add(root, new THREE.SphereGeometry(0.8, 8, 6), mat(0x5d913a), 0.38, 2.62, 0.05);
-    const fruitColor = kind === 'apple' ? 0xc94335 : kind === 'orange' ? 0xf28a26 : 0xf1d64f;
+    add(root, new THREE.SphereGeometry(0.98, 12, 9), mat(kind === 'apple' ? 0x34762d : 0x3e7b31), 0, 2.1, 0);
+    add(root, new THREE.SphereGeometry(0.76, 11, 8), mat(0x5d913a), 0.39, 2.57, 0.04);
+    add(root, new THREE.SphereGeometry(0.58, 10, 8), mat(0x4a8435), -0.42, 2.62, 0.02);
+    add(root, new THREE.SphereGeometry(0.43, 9, 7), mat(0x679b43), 0.05, 2.94, -0.35);
+    const fruitColor = kind === 'apple' ? 0xd6312f : kind === 'orange' ? 0xf58218 : 0xf4d83f;
     const positions = [
-      [-0.54, 2.1, 0.38], [0.48, 2.3, 0.45], [0.02, 2.7, -0.56],
-      [-0.31, 1.72, -0.53], [0.62, 1.95, -0.25], [-0.04, 2.24, 0.72],
+      [-0.62, 2.22, 0.58], [0.58, 2.34, 0.62], [0.05, 2.73, 0.77],
+      [-0.36, 1.83, -0.67], [0.71, 2.02, -0.34], [-0.08, 2.28, 0.86],
+      [0.34, 2.82, -0.53], [-0.78, 2.55, 0.04],
     ];
-    for (const [x, y, z] of positions) {
-      add(ripeProduce, new THREE.SphereGeometry(kind === 'lemon' ? 0.2 : 0.18, 7, 5), mat(fruitColor), x, y, z);
-    }
+    positions.forEach(([x, y, z], index) => {
+      const fruit = new THREE.Group();
+      fruit.position.set(x, y, z);
+      if (kind === 'lemon') {
+        const lemon = add(fruit, new THREE.SphereGeometry(0.17, 10, 7), mat(fruitColor, 0.48), 0, 0, 0);
+        lemon.scale.set(1.35, 0.72, 0.8);
+        lemon.rotation.z = index % 2 ? -0.28 : 0.28;
+        for (const side of [-1, 1]) {
+          const tip = add(fruit, new THREE.ConeGeometry(0.045, 0.1, 6), mat(0xe5c63c), side * 0.21, 0, 0);
+          tip.rotation.z = side === -1 ? -Math.PI / 2 : Math.PI / 2;
+        }
+      } else {
+        const sphere = add(fruit, new THREE.SphereGeometry(kind === 'apple' ? 0.19 : 0.2, 11, 8), mat(fruitColor, 0.5), 0, 0, 0);
+        sphere.scale.set(1, 0.95, 0.94);
+        if (kind === 'apple') {
+          add(fruit, new THREE.SphereGeometry(0.055, 7, 5), mat(0xa92424), 0, 0.16, 0);
+          add(fruit, new THREE.SphereGeometry(0.055, 7, 5), mat(0xa92424), 0, -0.16, 0);
+        }
+      }
+      const stem = add(fruit, new THREE.CylinderGeometry(0.014, 0.02, 0.11, 5), mat(0x594327), 0, kind === 'lemon' ? 0.12 : 0.18, 0);
+      stem.rotation.z = 0.12;
+      const leaf = add(fruit, new THREE.SphereGeometry(0.085, 7, 5), mat(0x4d8d35), 0.08, kind === 'lemon' ? 0.17 : 0.19, 0);
+      leaf.scale.set(1.5, 0.28, 0.52);
+      leaf.rotation.z = -0.38;
+      ripeProduce.add(fruit);
+    });
   } else {
-    const dirt = add(root, new THREE.BoxGeometry(2.8, 0.16, 2.8), mat(0x745132), 0, 0.08, 0);
+    const dirt = add(root, new THREE.BoxGeometry(2.8, 0.16, 2.8), mat(0x67452c), 0, 0.08, 0);
     dirt.receiveShadow = true;
     for (const z of [-0.78, 0, 0.78]) {
-      add(root, new THREE.BoxGeometry(2.45, 0.035, 0.045), mat(0x9b7546), 0, 0.18, z);
+      const bed = add(root, new THREE.BoxGeometry(2.48, 0.12, 0.42), mat(0x806044), 0, 0.19, z);
+      bed.receiveShadow = true;
+      add(root, new THREE.BoxGeometry(2.42, 0.025, 0.045), mat(0x9b7546), 0, 0.255, z);
     }
     const rows = [-0.78, 0, 0.78];
+    const columns = [-0.9, -0.3, 0.3, 0.9];
     for (const z of rows) {
-      for (const x of [-0.72, 0, 0.72]) {
+      for (const x of columns) {
         if (kind === 'wheat') {
-          add(seedling, new THREE.CylinderGeometry(0.025, 0.04, 0.52, 4), mat(0x89a64d), x, 0.47, z);
-          add(ripeProduce, new THREE.CylinderGeometry(0.03, 0.045, 0.95, 4), mat(0xc4a541), x, 0.69, z);
-          add(ripeProduce, new THREE.ConeGeometry(0.1, 0.3, 5), mat(0xe2c45a), x, 1.28, z);
+          add(seedling, new THREE.CylinderGeometry(0.025, 0.04, 0.48, 5), mat(0x89a64d), x, 0.48, z);
+          const stalk = add(ripeProduce, new THREE.CylinderGeometry(0.018, 0.031, 1.08, 5), mat(0x9a8534), x, 0.76, z);
+          stalk.rotation.z = (x % 0.5) * 0.11;
+          for (const side of [-1, 1]) {
+            const leaf = add(ripeProduce, new THREE.SphereGeometry(1, 7, 5), mat(0x88a744), x + side * 0.1, 0.65 + (side + 1) * 0.12, z);
+            leaf.scale.set(0.16, 0.035, 0.045);
+            leaf.rotation.z = side * -0.52;
+          }
+          add(ripeProduce, new THREE.ConeGeometry(0.075, 0.23, 6), mat(0xd6ad45), x, 1.36, z).rotation.z = -0.06;
+          for (let seed = 0; seed < 5; seed++) {
+            const kernel = add(
+              ripeProduce,
+              new THREE.SphereGeometry(0.052, 6, 5),
+              mat(seed % 2 ? 0xd7b84d : 0xe1c662),
+              x + 0.065,
+              1.17 + seed * 0.065,
+              z,
+            );
+            kernel.scale.set(0.78, 1.25, 0.7);
+          }
         } else if (kind === 'corn') {
           add(seedling, new THREE.CylinderGeometry(0.045, 0.06, 0.55, 5), mat(0x548a3b), x, 0.5, z);
-          add(ripeProduce, new THREE.CylinderGeometry(0.055, 0.075, 0.95, 5), mat(0x397f35), x, 0.7, z);
-          add(ripeProduce, new THREE.SphereGeometry(0.13, 6, 5), mat(0xe8c945), x + 0.12, 0.72, z);
+          add(ripeProduce, new THREE.CylinderGeometry(0.05, 0.075, 1.35, 6), mat(0x397f35), x, 0.84, z);
+          for (const [side, height] of [[-1, 0.62], [1, 0.95], [-1, 1.12], [1, 0.45]] as const) {
+            const leaf = add(ripeProduce, new THREE.SphereGeometry(1, 8, 5), mat(side < 0 ? 0x4f9137 : 0x68a642), x + side * 0.2, height, z);
+            leaf.scale.set(0.34, 0.045, 0.075);
+            leaf.rotation.z = side * (height > 0.85 ? -0.38 : 0.34);
+          }
+          for (const side of [-1, 1]) {
+            const cob = add(ripeProduce, new THREE.SphereGeometry(0.16, 9, 7), mat(0xe8c342), x + side * 0.13, 0.92, z);
+            cob.scale.set(0.72, 1.65, 0.72);
+            cob.rotation.z = side * -0.12;
+            const husk = add(ripeProduce, new THREE.ConeGeometry(0.13, 0.54, 6), mat(0x5a8e35), x + side * 0.13, 0.7, z);
+            husk.rotation.z = Math.PI;
+            for (let kernel = 0; kernel < 3; kernel++) {
+              add(ripeProduce, new THREE.SphereGeometry(0.035, 5, 4), mat(0xf3d25c), x + side * 0.07, 0.79 + kernel * 0.12, z + 0.11);
+            }
+          }
+          for (let tassel = -1; tassel <= 1; tassel++) {
+            const plume = add(ripeProduce, new THREE.ConeGeometry(0.045, 0.3, 5), mat(0x9b7942), x + tassel * 0.08, 1.58, z);
+            plume.rotation.z = tassel * 0.32;
+          }
         } else {
-          add(seedling, new THREE.ConeGeometry(0.08, 0.55, 5), mat(0x578c3b), x, 0.46, z);
-          add(ripeProduce, new THREE.ConeGeometry(0.1, 0.85, 5), mat(0x558c3b), x, 0.62, z);
-          add(ripeProduce, new THREE.SphereGeometry(0.18, 7, 5), mat(0xe4dfc7), x, 0.25, z);
+          const bulb = add(ripeProduce, new THREE.SphereGeometry(0.22, 10, 8), mat(0xe2ddc6), x, 0.34, z);
+          bulb.scale.set(0.92, 1.15, 0.92);
+          add(ripeProduce, new THREE.ConeGeometry(0.09, 0.16, 7), mat(0x9d8060), x, 0.12, z).rotation.z = Math.PI;
+          for (let leafIndex = 0; leafIndex < 4; leafIndex++) {
+            const angle = (leafIndex / 4) * Math.PI * 2;
+            const curve = new THREE.CatmullRomCurve3([
+              new THREE.Vector3(x, 0.44, z),
+              new THREE.Vector3(x + Math.cos(angle) * 0.08, 0.73, z + Math.sin(angle) * 0.08),
+              new THREE.Vector3(
+                x + Math.cos(angle) * (0.16 + (leafIndex % 2) * 0.05),
+                1.02 + (leafIndex % 2) * 0.12,
+                z + Math.sin(angle) * (0.16 + (leafIndex % 2) * 0.05),
+              ),
+            ]);
+            add(ripeProduce, new THREE.TubeGeometry(curve, 5, 0.025, 5, false), mat(0x4e8937), 0, 0, 0);
+          }
         }
       }
     }
@@ -726,6 +889,11 @@ export default function BatmosGame() {
   const [buildMode, setBuildMode] = useState(false);
   const [buildMaterial, setBuildMaterial] = useState<BuildingMaterial>('stone');
   const [buildAction, setBuildAction] = useState<BuildingAction>('place');
+  const [doorDialog, setDoorDialog] = useState<DoorDialog | null>(null);
+  const [doorPin, setDoorPin] = useState('');
+  const [doorPinConfirm, setDoorPinConfirm] = useState('');
+  const [doorError, setDoorError] = useState('');
+  const doorDialogRef = useRef<DoorDialog | null>(null);
   const buildModeRef = useRef(false);
   const placementItemRef = useRef<FarmKind | null>(null);
   const buildMaterialRef = useRef<BuildingMaterial>('stone');
@@ -766,6 +934,7 @@ export default function BatmosGame() {
     compassTimer: number;
     harvestables: Harvestable[];
     buildingBlocks: BuildingBlock[];
+    doors: WoodenDoor[];
     farmPlots: FarmPlot[];
     buildingDebris: BuildingDebris[];
     highlightedBuildingBlock: BuildingBlock | null;
@@ -782,6 +951,28 @@ export default function BatmosGame() {
     axeCooldown: number;
     axeSwingTimer: number;
   } | null>(null);
+
+  const openDoorDialog = useCallback((dialog: DoorDialog) => {
+    doorDialogRef.current = dialog;
+    setDoorDialog(dialog);
+    setDoorPin('');
+    setDoorPinConfirm('');
+    setDoorError('');
+    if (threeRef.current) {
+      threeRef.current.keys = {};
+      threeRef.current.mouseButtonHeld = false;
+    }
+    touchMoveRef.current = { x: 0, y: 0 };
+    if (document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
+  const closeDoorDialog = useCallback(() => {
+    doorDialogRef.current = null;
+    setDoorDialog(null);
+    setDoorPin('');
+    setDoorPinConfirm('');
+    setDoorError('');
+  }, []);
 
   // ── POINTER LOCK ──────────────────────────────────────
   useEffect(() => {
@@ -819,6 +1010,11 @@ export default function BatmosGame() {
     setBuildMode(false);
     setBuildMaterial('stone');
     setBuildAction('place');
+    doorDialogRef.current = null;
+    setDoorDialog(null);
+    setDoorPin('');
+    setDoorPinConfirm('');
+    setDoorError('');
 
     // ── THREE SETUP ──────────────────────────────────
     const renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
@@ -884,6 +1080,7 @@ export default function BatmosGame() {
     // ── TREES ────────────────────────────────────────
     const harvestables: Harvestable[] = [];
     const buildingBlocks: BuildingBlock[] = [];
+    const doors: WoodenDoor[] = [];
     for (let i = 0; i < CFG.TREE_COUNT; i++) {
       const tx = (Math.random()-0.5)*(S-20), tz = (Math.random()-0.5)*(S-20);
       const ty = terrainH(tx, tz);
@@ -1117,7 +1314,7 @@ export default function BatmosGame() {
       pointerLocked:false,
       mateBot, mateMarker,
       compassTimer:0,
-      harvestables, buildingBlocks, farmPlots, buildingDebris:[],
+      harvestables, buildingBlocks, doors, farmPlots, buildingDebris:[],
       highlightedBuildingBlock:null, fadedBuildingBlocks:new Set(),
       buildingPreview,
       buildRaycaster:new THREE.Raycaster(), buildPointer:new THREE.Vector2(0,0), buildTarget:null,
@@ -1130,6 +1327,14 @@ export default function BatmosGame() {
     // ── INPUT ─────────────────────────────────────────
     const onKey = (e: KeyboardEvent, down: boolean) => {
       if (stateRef.current.phase !== 'playing') return;
+      if (doorDialogRef.current) {
+        if (down && e.code === 'Escape') {
+          e.preventDefault();
+          closeDoorDialog();
+        }
+        return;
+      }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       threeRef.current!.keys[e.code] = down;
       if (down && e.code === 'KeyQ') setShowQuests(v => !v);
       if (down && e.code === 'KeyF') handleInteract();
@@ -1192,6 +1397,11 @@ export default function BatmosGame() {
       const dt = Math.min(t.clock.getDelta(), 0.05);
       const st = stateRef.current;
       if (st.phase !== 'playing') { t.renderer.render(t.scene, t.camera); t.animFrame = requestAnimationFrame(gameLoop); return; }
+      if (doorDialogRef.current) {
+        t.renderer.render(t.scene, t.camera);
+        t.animFrame = requestAnimationFrame(gameLoop);
+        return;
+      }
 
       st.elapsed += dt;
       t.economySaveTimer += dt;
@@ -1203,6 +1413,7 @@ export default function BatmosGame() {
       for (const plot of t.farmPlots) {
         if (!plot.ripe && Date.now() >= plot.readyAt) setFarmRipe(plot, true);
       }
+      for (const door of t.doors) animateWoodenDoor(door, dt);
 
       // ── PLAYER MOVEMENT ──────────────────────────
       const tj = touchMoveRef.current;
@@ -1229,7 +1440,7 @@ export default function BatmosGame() {
       if (isMoving) move.normalize().multiplyScalar(speed * dt);
 
       t.playerVel.y += CFG.GRAVITY * dt;
-      moveWithWorldCollision(t.playerPos, move.x, move.z, t.harvestables, t.buildingBlocks, aDef2.eyeH);
+      moveWithWorldCollision(t.playerPos, move.x, move.z, t.harvestables, t.buildingBlocks, t.doors, aDef2.eyeH);
       t.playerPos.y += t.playerVel.y * dt;
 
       // Terrain collision
@@ -1355,17 +1566,36 @@ export default function BatmosGame() {
       if (buildModeRef.current) {
         if (buildActionRef.current === 'place') {
           const rawTarget = findBuildingTarget(t.camera, t.terrain, t.buildRaycaster, t.buildingBlocks, t.buildPointer);
-          t.buildTarget = rawTarget ? normalizeBuildingTarget(rawTarget, buildMaterialRef.current) : null;
+          const material = buildMaterialRef.current;
+          const isDoor = material === 'door';
+          t.buildTarget = rawTarget
+            ? isDoor ? normalizeDoorTarget(rawTarget) : normalizeBuildingTarget(rawTarget, material)
+            : null;
           if (t.buildTarget) {
-            const issue = getBuildingPlacementIssue(
-              t.buildTarget, buildMaterialRef.current, t.buildingBlocks, t.harvestables,
-              t.playerPos, st.wood, st.stone,
+            const doorYaw = Math.round(t.camYaw / (Math.PI / 2)) * (Math.PI / 2);
+            const issue = isDoor
+              ? getDoorPlacementIssue(
+                t.buildTarget, doorYaw, t.buildingBlocks, t.doors, t.farmPlots,
+                t.harvestables, t.playerPos, st.wood,
+              )
+              : getBuildingPlacementIssue(
+                t.buildTarget, material, t.buildingBlocks, t.harvestables,
+                t.playerPos, st.wood, st.stone,
+              );
+            const isRoof = material === 'wood';
+            t.buildingPreview.scale.set(
+              isDoor ? 0.9 : isRoof ? ROOF_SIZE : 1,
+              isDoor ? WOODEN_DOOR_HEIGHT : isRoof ? ROOF_THICKNESS : 1,
+              isDoor ? 0.14 : isRoof ? ROOF_SIZE : 1,
             );
-            const isRoof = buildMaterialRef.current === 'wood';
-            t.buildingPreview.scale.set(isRoof ? ROOF_SIZE : 1, isRoof ? ROOF_THICKNESS : 1, isRoof ? ROOF_SIZE : 1);
-            t.buildingPreview.position.set(t.buildTarget.x, t.buildTarget.y, t.buildTarget.z);
+            t.buildingPreview.position.set(
+              t.buildTarget.x,
+              isDoor ? terrainH(t.buildTarget.x, t.buildTarget.z) + WOODEN_DOOR_HEIGHT / 2 : t.buildTarget.y,
+              t.buildTarget.z,
+            );
+            t.buildingPreview.rotation.y = isDoor ? doorYaw : 0;
             const previewMaterial = t.buildingPreview.material as THREE.MeshStandardMaterial;
-            previewMaterial.color.setHex(issue ? 0xd85c54 : isRoof ? 0xc18b50 : 0xc4c8c5);
+            previewMaterial.color.setHex(issue ? 0xd85c54 : isDoor || isRoof ? 0xc18b50 : 0xc4c8c5);
             t.buildingPreview.visible = true;
           } else {
             t.buildingPreview.visible = false;
@@ -1546,6 +1776,10 @@ export default function BatmosGame() {
         }
       }
       if (!hint) {
+        const nearbyDoor = t.doors.find(door => Math.hypot(door.x - t.playerPos.x, door.z - t.playerPos.z) < 2.4);
+        if (nearbyDoor) hint = nearbyDoor.isOpen ? 'اضغط F لإغلاق الباب' : 'اضغط F وأدخل الرمز لفتح الباب';
+      }
+      if (!hint) {
         const ripeFarm = t.farmPlots.find(plot =>
           plot.ripe && t.playerPos.distanceTo(plot.pos) < FARM_HARVEST_RANGE
         );
@@ -1707,13 +1941,27 @@ export default function BatmosGame() {
       renderer.dispose();
     };
     threeRef.current!.animFrame = requestAnimationFrame(gameLoop);
-  }, []);
+  }, [closeDoorDialog]);
 
   // ── INTERACTION HANDLER ───────────────────────────────
   const handleInteract = useCallback((target?: CollectibleAction) => {
     const t = threeRef.current;
     const st = stateRef.current;
     if (!t || st.phase !== 'playing') return;
+    if (!target) {
+      const nearbyDoor = t.doors.find(door => Math.hypot(door.x - t.playerPos.x, door.z - t.playerPos.z) < 2.4);
+      if (nearbyDoor) {
+        if (nearbyDoor.isOpen) {
+          nearbyDoor.isOpen = false;
+          st.resourceNotice = 'أُغلق الباب وأصبح مقفلاً';
+          st.resourceNoticeTimer = 2;
+          setUi({ ...st });
+        } else {
+          openDoorDialog({ mode: 'unlock', doorId: nearbyDoor.id });
+        }
+        return;
+      }
+    }
     const nearbyRipeFarm = t.farmPlots.find(plot =>
       plot.ripe && t.playerPos.distanceTo(plot.pos) < FARM_HARVEST_RANGE
     );
@@ -1773,7 +2021,7 @@ export default function BatmosGame() {
     if (t.mateBot&&t.mateBot.alive&&st.allQuestsDone) {
       if (t.playerPos.distanceTo(t.mateBot.pos)<CFG.MATE_INTERACT_DIST+1) { st.phase='mated'; setUi({...st}); }
     }
-  }, []);
+  }, [openDoorDialog]);
 
   const handleEatMeat = useCallback(() => {
     const st = stateRef.current;
@@ -2057,6 +2305,90 @@ export default function BatmosGame() {
     setUi({ ...st });
   }, []);
 
+  const beginDoorPlacement = useCallback((rawTarget: BuildingTarget | null) => {
+    const t = threeRef.current;
+    const st = stateRef.current;
+    if (!t || st.phase !== 'playing' || !buildModeRef.current) return;
+    if (!rawTarget) {
+      st.resourceNotice = 'وجّه المؤشر إلى الفتحة بين الجدارين';
+      st.resourceNoticeTimer = 2;
+      setUi({ ...st });
+      return;
+    }
+    const target = normalizeDoorTarget(rawTarget);
+    const yaw = Math.round(t.camYaw / (Math.PI / 2)) * (Math.PI / 2);
+    const issue = getDoorPlacementIssue(
+      target, yaw, t.buildingBlocks, t.doors, t.farmPlots,
+      t.harvestables, t.playerPos, st.wood,
+    );
+    if (issue) {
+      st.resourceNotice = issue;
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
+    openDoorDialog({ mode: 'setup', target, yaw });
+  }, [openDoorDialog]);
+
+  const confirmDoorDialog = useCallback(() => {
+    const dialog = doorDialogRef.current;
+    const t = threeRef.current;
+    const st = stateRef.current;
+    if (!dialog || !t || st.phase !== 'playing') return;
+
+    if (dialog.mode === 'setup') {
+      const pin = doorPin.trim();
+      if (!/^\d{4,8}$/.test(pin)) {
+        setDoorError('استخدم رمزاً من 4 إلى 8 أرقام');
+        return;
+      }
+      if (pin !== doorPinConfirm.trim()) {
+        setDoorError('الرمزان غير متطابقين');
+        return;
+      }
+      const target = normalizeDoorTarget(dialog.target);
+      const issue = getDoorPlacementIssue(
+        target, dialog.yaw, t.buildingBlocks, t.doors, t.farmPlots,
+        t.harvestables, t.playerPos, st.wood,
+      );
+      if (issue) {
+        setDoorError(issue);
+        return;
+      }
+      const door = createWoodenDoor(
+        t.doors.reduce((highest, item) => Math.max(highest, item.id), 0) + 1,
+        target.x,
+        terrainH(target.x, target.z),
+        target.z,
+        dialog.yaw,
+        pin,
+      );
+      t.scene.add(door.root);
+      t.doors.push(door);
+      st.wood -= WOODEN_DOOR_COST;
+      st.resourceNotice = 'تم تركيب الباب الخشبي؛ اضغط F وأدخل الرمز لفتحه';
+      st.resourceNoticeTimer = 3;
+      setUi({ ...st });
+      closeDoorDialog();
+      return;
+    }
+
+    const door = t.doors.find(item => item.id === dialog.doorId);
+    if (!door) {
+      setDoorError('لم يعد هذا الباب موجوداً');
+      return;
+    }
+    if (doorPin.trim() !== door.pin) {
+      setDoorError('الرمز غير صحيح');
+      return;
+    }
+    door.isOpen = true;
+    st.resourceNotice = 'تم فتح الباب؛ يمكنك الدخول، واضغط F لإغلاقه';
+    st.resourceNoticeTimer = 2.8;
+    setUi({ ...st });
+    closeDoorDialog();
+  }, [closeDoorDialog, doorPin, doorPinConfirm]);
+
   const commitBuildingBlock = useCallback((target: BuildingTarget | null) => {
     const t = threeRef.current;
     const st = stateRef.current;
@@ -2069,6 +2401,10 @@ export default function BatmosGame() {
     }
 
     const material = buildMaterialRef.current;
+    if (material === 'door') {
+      beginDoorPlacement(target);
+      return;
+    }
     target = normalizeBuildingTarget(target, material);
     const issue = getBuildingPlacementIssue(
       target, material, t.buildingBlocks, t.harvestables, t.playerPos, st.wood, st.stone,
@@ -2110,7 +2446,7 @@ export default function BatmosGame() {
     }
     st.resourceNoticeTimer = 1.8;
     setUi({ ...st });
-  }, []);
+  }, [beginDoorPlacement]);
 
   const placeBuildingBlock = useCallback(() => {
     commitBuildingBlock(threeRef.current?.buildTarget ?? null);
@@ -2121,6 +2457,32 @@ export default function BatmosGame() {
     const st = stateRef.current;
     if (!t || st.phase !== 'playing' || !buildModeRef.current) return;
     t.camera.updateMatrixWorld();
+    t.buildRaycaster.setFromCamera(pointer, t.camera);
+    let nearestDoor: WoodenDoor | null = null;
+    let nearestDoorDistance = Infinity;
+    for (const door of t.doors) {
+      const hit = t.buildRaycaster.intersectObject(door.root, true)[0];
+      if (hit && hit.distance < nearestDoorDistance) {
+        nearestDoor = door;
+        nearestDoorDistance = hit.distance;
+      }
+    }
+    if (nearestDoor) {
+      if (Math.hypot(nearestDoor.x - t.playerPos.x, nearestDoor.z - t.playerPos.z) > 8) {
+        st.resourceNotice = 'اقترب أكثر من الباب قبل هدمه';
+        st.resourceNoticeTimer = 2;
+        setUi({ ...st });
+        return;
+      }
+      t.doors.splice(t.doors.indexOf(nearestDoor), 1);
+      t.scene.remove(nearestDoor.root);
+      disposeWoodenDoor(nearestDoor);
+      st.wood += WOODEN_DOOR_COST;
+      st.resourceNotice = `هدمت الباب واستعدت ${WOODEN_DOOR_COST} قطع خشب`;
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
     const block = findBuildingBlockAt(t.camera, t.buildRaycaster, t.buildingBlocks, pointer);
     if (!block) {
       st.resourceNotice = 'وجّه المؤشر إلى قطعة حجر أو سقف لهدمها';
@@ -2415,7 +2777,7 @@ export default function BatmosGame() {
             {ui.attackFlash > 0 && <div className="attack-vignette" style={{ opacity:ui.attackFlash*3 }}/>}
 
             {/* Controls hint (keyboard) */}
-            <div className="controls-hint">WASD حركة · Shift أو دفع العصا للأعلى للركض · Space قفز · اسحب الكاميرا · B بناء · E فأس · F تفاعل/شرب · R تناول اللحم · Q مهام</div>
+              <div className="controls-hint">WASD حركة · Shift أو دفع العصا للأعلى للركض · Space قفز · اسحب الكاميرا · B بناء · E فأس · F تفاعل/شرب/باب · R تناول اللحم · Q مهام</div>
           </div>
 
           {collectTarget && (
@@ -2529,6 +2891,82 @@ export default function BatmosGame() {
             </div>
           )}
 
+          {doorDialog && (
+            <div className="door-dialog-overlay">
+              <form
+                className="door-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="door-dialog-title"
+                onSubmit={event => {
+                  event.preventDefault();
+                  confirmDoorDialog();
+                }}
+                data-testid="dialog-door-code"
+              >
+                <div className="door-dialog__icon" aria-hidden="true">🔐</div>
+                <h2 id="door-dialog-title">
+                  {doorDialog.mode === 'setup' ? 'تعيين رمز الباب' : 'فتح الباب الخشبي'}
+                </h2>
+                <p>
+                  {doorDialog.mode === 'setup'
+                    ? 'اختر رمزاً من 4 إلى 8 أرقام، ثم أكّده قبل تركيب الباب.'
+                    : 'أدخل الرمز الذي عيّنته لهذا الباب. بعد فتحه يمكنك المرور إلى البيت.'}
+                </p>
+                <label htmlFor="door-pin">{doorDialog.mode === 'setup' ? 'الرمز الرقمي' : 'أدخل الرمز'}</label>
+                <input
+                  id="door-pin"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  maxLength={8}
+                  minLength={4}
+                  pattern="[0-9]{4,8}"
+                  value={doorPin}
+                  onChange={event => {
+                    setDoorPin(event.target.value.replace(/\D/g, '').slice(0, 8));
+                    setDoorError('');
+                  }}
+                  placeholder="••••"
+                  dir="ltr"
+                  autoFocus
+                  required
+                  data-testid="input-door-pin"
+                />
+                {doorDialog.mode === 'setup' && (
+                  <>
+                    <label htmlFor="door-pin-confirm">تأكيد الرمز</label>
+                    <input
+                      id="door-pin-confirm"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      maxLength={8}
+                      minLength={4}
+                      pattern="[0-9]{4,8}"
+                      value={doorPinConfirm}
+                      onChange={event => {
+                        setDoorPinConfirm(event.target.value.replace(/\D/g, '').slice(0, 8));
+                        setDoorError('');
+                      }}
+                      placeholder="••••"
+                      dir="ltr"
+                      required
+                      data-testid="input-door-pin-confirm"
+                    />
+                  </>
+                )}
+                {doorError && <div className="door-dialog__error" role="alert">{doorError}</div>}
+                <div className="door-dialog__actions">
+                  <button type="button" className="door-dialog__cancel" onClick={closeDoorDialog}>إلغاء</button>
+                  <button type="submit" className="door-dialog__submit" data-testid="button-door-code-submit">
+                    {doorDialog.mode === 'setup' ? 'تعيين الرمز وتركيب الباب' : 'فتح الباب'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
           {buildMode && (
             <>
               <div className="build-panel hud-panel">
@@ -2549,10 +2987,17 @@ export default function BatmosGame() {
                     className={buildMaterial==='wood'?'selected':''}
                     onPointerDown={e => { e.preventDefault(); selectBuildMaterial('wood'); }}
                   >🪵 سقف خشبي</button>
+                  <button
+                    className={buildMaterial==='door'?'selected':''}
+                    onPointerDown={e => { e.preventDefault(); selectBuildMaterial('door'); }}
+                    data-testid="button-select-wooden-door"
+                  >🚪 باب خشبي</button>
                 </div>
                 <p>
                   {buildAction === 'place'
-                    ? `انقر لوضع القطعة؛ السقف الخشبي بقياس 4 × 4 ويستهلك ${ROOF_WOOD_COST} خشباً. اترك فتحة للدخول.`
+                    ? buildMaterial === 'door'
+                      ? `ضع الباب في خانة فارغة بين جدارين حجريين؛ اتجاهه حسب الكاميرا ويستهلك ${WOODEN_DOOR_COST} خشب.`
+                      : `انقر لوضع القطعة؛ السقف الخشبي بقياس 4 × 4 ويستهلك ${ROOF_WOOD_COST} خشباً. اترك فتحة للدخول.`
                     : 'انقر على القطعة المظللة بالأحمر لهدمها واستعادة موادها.'}
                 </p>
                 <div className="build-panel-actions">

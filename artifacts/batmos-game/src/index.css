@@ -312,7 +312,7 @@ canvas#game-canvas {
   left: 12px;
   bottom: 130px;
   z-index: 40;
-  width: min(280px, calc(100vw - 100px));
+  width: min(330px, calc(100vw - 100px));
   padding: 12px;
   background: rgba(6, 12, 8, 0.94);
   border: 1px solid rgba(120,227,154,0.55);
@@ -324,7 +324,7 @@ canvas#game-canvas {
 }
 .build-panel-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; font-size: 14px; }
 .build-stock { display: flex; justify-content: space-between; gap: 8px; color: #e2e8da; margin-bottom: 9px; }
-.build-materials { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.build-materials { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .build-materials button,
 .build-panel-actions button {
   border: 1px solid rgba(255,255,255,0.22);
@@ -498,3 +498,79 @@ canvas#game-canvas {
 }
 
 .mini-compass.farm-placement-active { top: 228px; }
+
+.door-dialog-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(4, 8, 5, 0.72);
+  backdrop-filter: blur(7px);
+  pointer-events: all;
+}
+.door-dialog {
+  width: min(390px, 100%);
+  padding: 22px;
+  border: 1px solid rgba(212, 177, 111, 0.55);
+  border-radius: 16px;
+  background: linear-gradient(155deg, rgba(35, 27, 19, 0.98), rgba(8, 13, 9, 0.98));
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.6), inset 0 1px rgba(255, 255, 255, 0.08);
+  color: #f5f0e4;
+  font-size: 14px;
+  text-align: right;
+}
+.door-dialog__icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 12px;
+  place-items: center;
+  border: 1px solid rgba(212, 177, 111, 0.35);
+  border-radius: 12px;
+  background: rgba(159, 111, 54, 0.18);
+  font-size: 23px;
+}
+.door-dialog h2 { margin: 0 0 7px; font-size: 20px; }
+.door-dialog p { margin: 0 0 16px; color: #cbc5b7; line-height: 1.6; }
+.door-dialog label { display: block; margin: 12px 0 6px; color: #e8d6af; font-weight: 700; }
+.door-dialog input {
+  width: 100%;
+  min-height: 46px;
+  padding: 9px 12px;
+  border: 1px solid rgba(238, 226, 198, 0.24);
+  border-radius: 9px;
+  outline: none;
+  background: rgba(0, 0, 0, 0.36);
+  color: #fff;
+  font: 700 20px/1.2 'Segoe UI', Arial, sans-serif;
+  letter-spacing: 0.42em;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.door-dialog input:focus { border-color: #d5ac67; box-shadow: 0 0 0 3px rgba(213, 172, 103, 0.16); }
+.door-dialog__error { margin-top: 10px; color: #ff9d8e; font-weight: 700; }
+.door-dialog__actions { display: grid; grid-template-columns: 0.8fr 1.4fr; gap: 9px; margin-top: 18px; }
+.door-dialog__actions button {
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 9px;
+  color: #f8f4ea;
+  font: 700 13px/1.4 'Segoe UI', Arial, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.door-dialog__cancel { background: rgba(255, 255, 255, 0.07); }
+.door-dialog__submit { border-color: rgba(197, 147, 72, 0.72) !important; background: linear-gradient(135deg, #875a2c, #63401f); }
+.door-dialog__actions button:hover { filter: brightness(1.14); }
+@media (max-width: 380px) {
+  .door-dialog { padding: 18px; }
+  .door-dialog h2 { font-size: 18px; }
+  .door-dialog__actions button { padding-inline: 7px; font-size: 12px; }
+  .build-materials { gap: 4px; }
+  .build-materials button { padding: 7px 4px; font-size: 10px; }
+}
