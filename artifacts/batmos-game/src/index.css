@@ -203,6 +203,7 @@ canvas#game-canvas {
   color: #fff4d9;
   font: inherit;
   font-weight: 800;
+  pointer-events: all;
   touch-action: manipulation;
   cursor: pointer;
 }
