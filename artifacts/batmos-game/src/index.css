@@ -93,7 +93,9 @@ canvas#game-canvas {
   width: min(590px, calc(100vw - 24px));
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  align-items: center;
+  grid-template-rows: repeat(2, auto);
+  align-items: stretch;
+  grid-auto-flow: row;
   gap: 4px;
   color: #fff;
   font-size: 11px;
@@ -102,10 +104,13 @@ canvas#game-canvas {
   z-index: 16;
 }
 .resource-chip {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  column-gap: 3px;
+  row-gap: 1px;
   min-width: 0;
   padding: 3px 2px;
   color: #f5f2e8;
@@ -114,8 +119,16 @@ canvas#game-canvas {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
+.resource-chip > span { grid-column: 1; grid-row: 1; }
 .resource-chip b { color: #e3e3d6; font-size: 9px; font-weight: 600; }
-.resource-chip strong { color: #fff; font-size: 11px; }
+.resource-chip strong {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  text-align: center;
+}
 .resource-coins strong { color: #f3d88b; }
 .resource-notice {
   position: absolute; top: 106px; left: 50%; transform: translateX(-50%);
@@ -502,14 +515,15 @@ canvas#game-canvas {
   .resource-panel {
     top: 28px;
     width: calc(100vw - 24px);
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-rows: repeat(2, auto);
     gap: 2px;
     padding: 6px 5px;
   }
-  .resource-chip { gap: 3px; font-size: 9px; }
+  .resource-chip { column-gap: 2px; font-size: 9px; }
   .resource-chip b { font-size: 8px; }
   .resource-chip strong { font-size: 10px; }
-  .resource-notice { top: 106px; }
+  .resource-notice { top: 116px; }
   .mini-compass { top: 170px; }
   .farm-placement-banner { top: 152px; gap: 7px; padding: 8px 9px; font-size: 10px; }
   .farm-placement-banner strong { font-size: 10px; }
@@ -517,8 +531,14 @@ canvas#game-canvas {
 }
 
 @media (max-width: 380px) {
-  .resource-panel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .resource-notice { top: 116px; }
+  .resource-panel {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-rows: repeat(2, auto);
+    gap: 1px;
+    padding-inline: 3px;
+  }
+  .resource-chip { padding-inline: 1px; }
+  .resource-notice { top: 124px; }
   .farm-placement-banner { top: 163px; align-items: flex-start; flex-wrap: wrap; }
   .farm-placement-banner span { flex-basis: calc(100% - 80px); }
 }
