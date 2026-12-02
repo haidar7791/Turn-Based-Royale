@@ -104,13 +104,10 @@ canvas#game-canvas {
   z-index: 16;
 }
 .resource-chip {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
+  display: flex;
   align-items: center;
   justify-content: center;
-  column-gap: 3px;
-  row-gap: 1px;
+  gap: 2px;
   min-width: 0;
   padding: 3px 2px;
   color: #f5f2e8;
@@ -119,16 +116,9 @@ canvas#game-canvas {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
-.resource-chip > span { grid-column: 1; grid-row: 1; }
+.resource-chip > span { flex: 0 0 auto; }
 .resource-chip b { color: #e3e3d6; font-size: 9px; font-weight: 600; }
-.resource-chip strong {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  color: #fff;
-  font-size: 11px;
-  line-height: 1;
-  text-align: center;
-}
+.resource-chip strong { color: #fff; font-size: 10px; }
 .resource-coins strong { color: #f3d88b; }
 .resource-notice {
   position: absolute; top: 106px; left: 50%; transform: translateX(-50%);
@@ -520,9 +510,9 @@ canvas#game-canvas {
     gap: 2px;
     padding: 6px 5px;
   }
-  .resource-chip { column-gap: 2px; font-size: 9px; }
+  .resource-chip { gap: 1px; font-size: 9px; }
   .resource-chip b { font-size: 8px; }
-  .resource-chip strong { font-size: 10px; }
+  .resource-chip strong { font-size: 9px; }
   .resource-notice { top: 116px; }
   .mini-compass { top: 170px; }
   .farm-placement-banner { top: 152px; gap: 7px; padding: 8px 9px; font-size: 10px; }
@@ -537,7 +527,9 @@ canvas#game-canvas {
     gap: 1px;
     padding-inline: 3px;
   }
-  .resource-chip { padding-inline: 1px; }
+  .resource-chip { gap: 1px; padding-inline: 0; }
+  .resource-chip b { font-size: 7px; }
+  .resource-chip strong { font-size: 8px; }
   .resource-notice { top: 124px; }
   .farm-placement-banner { top: 163px; align-items: flex-start; flex-wrap: wrap; }
   .farm-placement-banner span { flex-basis: calc(100% - 80px); }
