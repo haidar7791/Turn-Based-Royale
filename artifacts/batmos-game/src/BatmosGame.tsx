@@ -13,7 +13,9 @@ import {
   disposeWoodenDoor,
   isBlockedByWoodenDoor,
   WOODEN_DOOR_COST,
+  WOODEN_DOOR_DEPTH,
   WOODEN_DOOR_HEIGHT,
+  WOODEN_DOOR_WIDTH,
   type WoodenDoor,
 } from './woodenDoor';
 
@@ -109,9 +111,10 @@ const CFG = {
   EAT_POWER: 10,
   DRINK_POWER: 5,
   QUEST_SURVIVE_SEC: 45,
-  JUMP_FORCE: 6,
+  JUMP_FORCE: 7.4,
   GRAVITY: -18,
 };
+const LOCAL_PLAYER_OWNER_ID = 'local-player';
 
 // ══════════════════════════════════════════════════════════
 //  TYPES
@@ -178,7 +181,12 @@ interface BuildingDebris {
 }
 type DoorDialog =
   | { mode: 'setup'; target: BuildingTarget; yaw: number }
-  | { mode: 'unlock'; doorId: number };
+  | { mode: 'unlock'; doorId: number; action: 'open' | 'close' };
+type DoorActionPrompt = {
+  doorId: number;
+  action: 'open' | 'close';
+  isOwner: boolean;
+};
 
 // ══════════════════════════════════════════════════════════
 //  TERRAIN NOISE
@@ -241,21 +249,21 @@ function getDoorPlacementIssue(
   const hasSideSupport = (side: number) => blocks.some(block =>
     block.material === 'stone' &&
     block.level === 0 &&
-    Math.abs(block.gridX - (target.gridX + widthAxisX * side)) < 0.25 &&
-    Math.abs(block.gridZ - (target.gridZ + widthAxisZ * side)) < 0.25,
+    Math.abs(block.gridX - (target.gridX + widthAxisX * side * 2)) < 0.25 &&
+    Math.abs(block.gridZ - (target.gridZ + widthAxisZ * side * 2)) < 0.25,
   );
   if (!hasSideSupport(-1) || !hasSideSupport(1)) {
-    return 'اترك فتحة بعرض خانة بين جدارين حجريين لوضع الباب';
+    return 'اترك فتحة بعرض طوبتين بين جدارين حجريين لوضع الباب';
   }
 
   if (blocks.some(block =>
-    Math.abs(block.x - target.x) < (block.sizeX + 0.9) / 2 - 0.02 &&
+    Math.abs(block.x - target.x) < (block.sizeX + WOODEN_DOOR_WIDTH) / 2 - 0.02 &&
     Math.abs(block.z - target.z) < (block.sizeZ + 0.14) / 2 - 0.02 &&
     target.y - WOODEN_DOOR_HEIGHT / 2 < block.y + block.sizeY / 2 - 0.02 &&
     target.y + WOODEN_DOOR_HEIGHT / 2 > block.y - block.sizeY / 2 + 0.02,
   )) return 'أخلِ فتحة الباب من قطع البناء';
 
-  if (doors.some(door => Math.hypot(door.x - target.x, door.z - target.z) < 0.9)) {
+  if (doors.some(door => Math.hypot(door.x - target.x, door.z - target.z) < WOODEN_DOOR_WIDTH)) {
     return 'يوجد باب قريب من هذه الفتحة';
   }
   if (farms.some(farm => Math.hypot(farm.pos.x - target.x, farm.pos.z - target.z) < 1.6)) {
@@ -266,20 +274,30 @@ function getDoorPlacementIssue(
   )) return 'اختر فتحة بعيدة عن الأشجار والصخور';
 
   const playerFeet = playerPos.y - ANIMALS.human.eyeH;
-  const closestX = Math.max(target.x - 0.5, Math.min(playerPos.x, target.x + 0.5));
-  const closestZ = Math.max(target.z - 0.5, Math.min(playerPos.z, target.z + 0.5));
+  const dx = playerPos.x - target.x;
+  const dz = playerPos.z - target.z;
+  const localX = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+  const localZ = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+  const closestX = Math.max(-WOODEN_DOOR_WIDTH / 2, Math.min(localX, WOODEN_DOOR_WIDTH / 2));
+  const closestZ = Math.max(-WOODEN_DOOR_DEPTH / 2, Math.min(localZ, WOODEN_DOOR_DEPTH / 2));
   if (
     playerFeet < terrainH(target.x, target.z) + WOODEN_DOOR_HEIGHT &&
     playerFeet + 1.9 > terrainH(target.x, target.z) &&
-    Math.hypot(playerPos.x - closestX, playerPos.z - closestZ) < PLAYER_COLLISION_RADIUS
+    Math.hypot(localX - closestX, localZ - closestZ) < PLAYER_COLLISION_RADIUS
   ) return 'تحرك قليلاً قبل وضع الباب';
   return null;
 }
 
 const PLAYER_COLLISION_RADIUS = 0.4;
-function isBlockedByHarvestable(x: number, z: number, harvestables: Harvestable[]): boolean {
+function isBlockedByHarvestable(
+  x: number,
+  z: number,
+  harvestables: Harvestable[],
+  feetY = Number.NEGATIVE_INFINITY,
+): boolean {
   return harvestables.some(node => {
     if (!node.alive) return false;
+    if (node.kind === 'rock' && feetY >= node.pos.y + node.collisionRadius * 0.6) return false;
     const dx = x - node.pos.x, dz = z - node.pos.z;
     const radius = PLAYER_COLLISION_RADIUS + node.collisionRadius + 0.04;
     return dx*dx + dz*dz < radius*radius;
@@ -307,14 +325,14 @@ function moveWithWorldCollision(
   buildingBlocks: BuildingBlock[],
   doors: WoodenDoor[],
   eyeHeight: number,
+  feetY = position.y - eyeHeight,
 ): void {
   const distance = Math.hypot(dx, dz);
   const steps = Math.max(1, Math.ceil(distance / (PLAYER_COLLISION_RADIUS * 0.5)));
   const stepX = dx / steps, stepZ = dz / steps;
   let x = position.x, z = position.z;
-  const feetY = position.y - eyeHeight;
   const isBlocked = (nextX: number, nextZ: number) =>
-    isBlockedByHarvestable(nextX, nextZ, harvestables) ||
+    isBlockedByHarvestable(nextX, nextZ, harvestables, feetY) ||
     isBlockedByBuilding(nextX, nextZ, feetY, buildingBlocks) ||
     doors.some(door => isBlockedByWoodenDoor(
       door, nextX, nextZ, feetY, feetY + 1.9, PLAYER_COLLISION_RADIUS,
@@ -325,6 +343,50 @@ function moveWithWorldCollision(
   }
   position.x = x;
   position.z = z;
+}
+
+function findLandingSurface(
+  x: number,
+  z: number,
+  previousFeetY: number,
+  currentFeetY: number,
+  buildingBlocks: BuildingBlock[],
+  harvestables: Harvestable[],
+): number | null {
+  if (currentFeetY >= previousFeetY) return null;
+  let landingTop: number | null = null;
+
+  for (const block of buildingBlocks) {
+    const top = block.y + block.sizeY / 2;
+    const overlapsFootprint =
+      Math.abs(x - block.x) <= block.sizeX / 2 + PLAYER_COLLISION_RADIUS &&
+      Math.abs(z - block.z) <= block.sizeZ / 2 + PLAYER_COLLISION_RADIUS;
+    if (
+      overlapsFootprint &&
+      previousFeetY >= top - 0.02 &&
+      currentFeetY <= top &&
+      (landingTop === null || top > landingTop)
+    ) {
+      landingTop = top;
+    }
+  }
+
+  for (const node of harvestables) {
+    if (!node.alive || node.kind !== 'rock') continue;
+    const top = node.pos.y + node.collisionRadius * 0.6;
+    const overlapsRock = Math.hypot(x - node.pos.x, z - node.pos.z)
+      <= node.collisionRadius * 0.72 + PLAYER_COLLISION_RADIUS;
+    if (
+      overlapsRock &&
+      previousFeetY >= top - 0.02 &&
+      currentFeetY <= top &&
+      (landingTop === null || top > landingTop)
+    ) {
+      landingTop = top;
+    }
+  }
+
+  return landingTop;
 }
 
 function findBuildingTarget(
@@ -890,6 +952,7 @@ export default function BatmosGame() {
   const [buildMaterial, setBuildMaterial] = useState<BuildingMaterial>('stone');
   const [buildAction, setBuildAction] = useState<BuildingAction>('place');
   const [doorDialog, setDoorDialog] = useState<DoorDialog | null>(null);
+  const [doorAction, setDoorAction] = useState<DoorActionPrompt | null>(null);
   const [doorPin, setDoorPin] = useState('');
   const [doorPinConfirm, setDoorPinConfirm] = useState('');
   const [doorError, setDoorError] = useState('');
@@ -920,6 +983,7 @@ export default function BatmosGame() {
     clock: THREE.Clock;
     camPitch: number; camYaw: number;
     playerPos: THREE.Vector3;
+    cameraGroundY: number;
     playerVel: THREE.Vector3;
     playerMesh: THREE.Group | null;
     playerAnimT: number;
@@ -955,6 +1019,7 @@ export default function BatmosGame() {
   const openDoorDialog = useCallback((dialog: DoorDialog) => {
     doorDialogRef.current = dialog;
     setDoorDialog(dialog);
+    setDoorAction(null);
     setDoorPin('');
     setDoorPinConfirm('');
     setDoorError('');
@@ -1305,7 +1370,7 @@ export default function BatmosGame() {
       waterMeshes:[waterPlane],
       clock:new THREE.Clock(),
       camPitch:0.35, camYaw:0,
-      playerPos, playerVel,
+      playerPos, cameraGroundY:terrainH(startX,startZ), playerVel,
       playerMesh, playerAnimT:0, playerFacing:Math.PI,
       onGround:true,
       keys:{},
@@ -1439,15 +1504,34 @@ export default function BatmosGame() {
       const isMoving = move.lengthSq() > 0.0001;
       if (isMoving) move.normalize().multiplyScalar(speed * dt);
 
+      const previousFeetY = t.playerPos.y - aDef2.eyeH;
       t.playerVel.y += CFG.GRAVITY * dt;
-      moveWithWorldCollision(t.playerPos, move.x, move.z, t.harvestables, t.buildingBlocks, t.doors, aDef2.eyeH);
       t.playerPos.y += t.playerVel.y * dt;
+      moveWithWorldCollision(t.playerPos, move.x, move.z, t.harvestables, t.buildingBlocks, t.doors, aDef2.eyeH);
 
       // Terrain collision
       const groundY = terrainH(t.playerPos.x, t.playerPos.z);
       const eyeBase = groundY + aDef2.eyeH;
       if (t.playerPos.y < eyeBase) { t.playerPos.y = eyeBase; t.playerVel.y = 0; t.onGround = true; }
       else                         { t.onGround = false; }
+
+      const currentFeetY = t.playerPos.y - aDef2.eyeH;
+      if (t.playerVel.y <= 0) {
+        const landingTop = findLandingSurface(
+          t.playerPos.x,
+          t.playerPos.z,
+          previousFeetY,
+          currentFeetY,
+          t.buildingBlocks,
+          t.harvestables,
+        );
+        if (landingTop !== null) {
+          t.playerPos.y = landingTop + aDef2.eyeH;
+          t.playerVel.y = 0;
+          t.onGround = true;
+        }
+      }
+      if (t.onGround) t.cameraGroundY = t.playerPos.y - aDef2.eyeH;
 
       // Map boundary
       const B = CFG.MAP_SIZE / 2 - 5;
@@ -1456,7 +1540,7 @@ export default function BatmosGame() {
 
       // ── PLAYER MESH & WALKING ANIMATION ──────────
       if (t.playerMesh) {
-        const feetY = terrainH(t.playerPos.x, t.playerPos.z);
+        const feetY = t.playerPos.y - aDef2.eyeH;
         if (isMoving) {
           t.playerAnimT += dt;
           const freq = isRun ? 7 : 4;
@@ -1521,7 +1605,7 @@ export default function BatmosGame() {
       const pitch   = Math.max(-0.2, Math.min(0.72, t.camPitch));
       const hDist   = camDist * Math.cos(pitch);
       const vDist   = camDist * Math.sin(pitch);
-      const feetY2  = t.playerPos.y - aDef2.eyeH;
+      const feetY2  = t.cameraGroundY;
       t.camera.position.set(
         t.playerPos.x + Math.sin(t.camYaw) * hDist,
         feetY2 + camH + vDist,
@@ -1765,7 +1849,23 @@ export default function BatmosGame() {
       }
 
       // ── OTHER INTERACTION HINTS ───────────────────
-      let hint = '';
+      const nearbyDoor = t.doors.find(
+        door => Math.hypot(door.x - t.playerPos.x, door.z - t.playerPos.z) < 2.4,
+      );
+      setDoorAction(current => {
+        if (!nearbyDoor) return current === null ? current : null;
+        const next: DoorActionPrompt = {
+          doorId: nearbyDoor.id,
+          action: nearbyDoor.isOpen ? 'close' : 'open',
+          isOwner: nearbyDoor.ownerId === LOCAL_PLAYER_OWNER_ID,
+        };
+        return current?.doorId === next.doorId
+          && current.action === next.action
+          && current.isOwner === next.isOwner
+          ? current
+          : next;
+      });
+      let hint = nearbyDoor ? (nearbyDoor.isOpen ? 'إغلاق الباب' : 'فتح الباب') : '';
       if (!hint && t.mateBot && t.mateBot.alive && st.allQuestsDone) {
         if (t.playerPos.distanceTo(t.mateBot.pos) < CFG.MATE_INTERACT_DIST+1) hint='اضغط F للتفاعل 💚';
       } else if (!hint && t.mateBot && t.mateBot.alive && !st.allQuestsDone) {
@@ -1774,10 +1874,6 @@ export default function BatmosGame() {
           if (mQ && !mQ.done) { mQ.progress=1; mQ.done=true; }
           hint='💚 وجدت شريكاً! أكمل المهام أولاً';
         }
-      }
-      if (!hint) {
-        const nearbyDoor = t.doors.find(door => Math.hypot(door.x - t.playerPos.x, door.z - t.playerPos.z) < 2.4);
-        if (nearbyDoor) hint = nearbyDoor.isOpen ? 'اضغط F لإغلاق الباب' : 'اضغط F وأدخل الرمز لفتح الباب';
       }
       if (!hint) {
         const ripeFarm = t.farmPlots.find(plot =>
@@ -1951,13 +2047,17 @@ export default function BatmosGame() {
     if (!target) {
       const nearbyDoor = t.doors.find(door => Math.hypot(door.x - t.playerPos.x, door.z - t.playerPos.z) < 2.4);
       if (nearbyDoor) {
-        if (nearbyDoor.isOpen) {
-          nearbyDoor.isOpen = false;
-          st.resourceNotice = 'أُغلق الباب وأصبح مقفلاً';
+        if (nearbyDoor.ownerId === LOCAL_PLAYER_OWNER_ID) {
+          nearbyDoor.isOpen = !nearbyDoor.isOpen;
+          st.resourceNotice = nearbyDoor.isOpen ? 'فُتح الباب ويمكنك الدخول' : 'أُغلق الباب';
           st.resourceNoticeTimer = 2;
           setUi({ ...st });
         } else {
-          openDoorDialog({ mode: 'unlock', doorId: nearbyDoor.id });
+          openDoorDialog({
+            mode: 'unlock',
+            doorId: nearbyDoor.id,
+            action: nearbyDoor.isOpen ? 'close' : 'open',
+          });
         }
         return;
       }
@@ -2362,11 +2462,12 @@ export default function BatmosGame() {
         target.z,
         dialog.yaw,
         pin,
+        LOCAL_PLAYER_OWNER_ID,
       );
       t.scene.add(door.root);
       t.doors.push(door);
       st.wood -= WOODEN_DOOR_COST;
-      st.resourceNotice = 'تم تركيب الباب الخشبي؛ اضغط F وأدخل الرمز لفتحه';
+      st.resourceNotice = 'تم تركيب بابك؛ اقترب منه لفتحه أو إغلاقه';
       st.resourceNoticeTimer = 3;
       setUi({ ...st });
       closeDoorDialog();
@@ -2382,8 +2483,8 @@ export default function BatmosGame() {
       setDoorError('الرمز غير صحيح');
       return;
     }
-    door.isOpen = true;
-    st.resourceNotice = 'تم فتح الباب؛ يمكنك الدخول، واضغط F لإغلاقه';
+    door.isOpen = dialog.action === 'open';
+    st.resourceNotice = door.isOpen ? 'تم فتح الباب؛ يمكنك الدخول' : 'تم إغلاق الباب';
     st.resourceNoticeTimer = 2.8;
     setUi({ ...st });
     closeDoorDialog();
@@ -2771,13 +2872,29 @@ export default function BatmosGame() {
             {ui.resourceNoticeTimer > 0 && <div className="resource-notice hud-panel">{ui.resourceNotice}</div>}
 
             {/* Interaction prompt */}
-            {interaction && <div className="interact-prompt">{interaction}</div>}
+            {interaction && !doorAction && <div className="interact-prompt">{interaction}</div>}
+            {doorAction && !doorDialog && (
+              <button
+                type="button"
+                className="door-action-button"
+                onPointerDown={event => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  handleInteract();
+                }}
+                aria-label={doorAction.action === 'open' ? 'فتح الباب' : 'إغلاق الباب'}
+                data-testid="button-door-toggle"
+              >
+                <span>{doorAction.action === 'open' ? 'فتح الباب' : 'إغلاق الباب'}</span>
+                {!doorAction.isOwner && <small>رمز صاحب المنزل مطلوب</small>}
+              </button>
+            )}
 
             {/* Attack flash */}
             {ui.attackFlash > 0 && <div className="attack-vignette" style={{ opacity:ui.attackFlash*3 }}/>}
 
             {/* Controls hint (keyboard) */}
-              <div className="controls-hint">WASD حركة · Shift أو دفع العصا للأعلى للركض · Space قفز · اسحب الكاميرا · B بناء · E فأس · F تفاعل/شرب/باب · R تناول اللحم · Q مهام</div>
+              <div className="controls-hint">العصا للحركة · زر القفز · اسحب الكاميرا · زر التفاعل يظهر قرب الأبواب · B بناء · E فأس · F للتفاعل على الكمبيوتر</div>
           </div>
 
           {collectTarget && (
@@ -2845,7 +2962,7 @@ export default function BatmosGame() {
             ><span>🪓</span><span>{ui.axeEquipped?'ضرب':'فأس'}</span></button>
             <button
               className="action-btn btn-jump"
-              onTouchStart={e => { e.preventDefault(); handleJump(); }}
+              onPointerDown={e => { e.preventDefault(); handleJump(); }}
             ><span>⬆️</span><span>قفز</span></button>
             <button
               className="action-btn btn-meat"
@@ -2906,14 +3023,16 @@ export default function BatmosGame() {
               >
                 <div className="door-dialog__icon" aria-hidden="true">🔐</div>
                 <h2 id="door-dialog-title">
-                  {doorDialog.mode === 'setup' ? 'تعيين رمز الباب' : 'فتح الباب الخشبي'}
+                  {doorDialog.mode === 'setup'
+                    ? 'تعيين رمز الباب'
+                    : doorDialog.action === 'open' ? 'فتح الباب الخشبي' : 'إغلاق الباب الخشبي'}
                 </h2>
                 <p>
                   {doorDialog.mode === 'setup'
                     ? 'اختر رمزاً من 4 إلى 8 أرقام، ثم أكّده قبل تركيب الباب.'
-                    : 'أدخل الرمز الذي عيّنته لهذا الباب. بعد فتحه يمكنك المرور إلى البيت.'}
+                    : 'أدخل رمز صاحب المنزل للمتابعة.'}
                 </p>
-                <label htmlFor="door-pin">{doorDialog.mode === 'setup' ? 'الرمز الرقمي' : 'أدخل الرمز'}</label>
+                <label htmlFor="door-pin">{doorDialog.mode === 'setup' ? 'الرمز الرقمي' : 'رمز الباب'}</label>
                 <input
                   id="door-pin"
                   type="password"
@@ -2960,7 +3079,9 @@ export default function BatmosGame() {
                 <div className="door-dialog__actions">
                   <button type="button" className="door-dialog__cancel" onClick={closeDoorDialog}>إلغاء</button>
                   <button type="submit" className="door-dialog__submit" data-testid="button-door-code-submit">
-                    {doorDialog.mode === 'setup' ? 'تعيين الرمز وتركيب الباب' : 'فتح الباب'}
+                    {doorDialog.mode === 'setup'
+                      ? 'تعيين الرمز وتركيب الباب'
+                      : doorDialog.action === 'open' ? 'فتح الباب' : 'إغلاق الباب'}
                   </button>
                 </div>
               </form>

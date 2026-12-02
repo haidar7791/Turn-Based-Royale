@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "911663879269",
+    "firebase_url": "https://mandobek-al-saree-default-rtdb.firebaseio.com",
+    "project_id": "mandobek-al-saree",
+    "storage_bucket": "mandobek-al-saree.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:911663879269:android:53526f2c55ba393755a28c",
+        "android_client_info": {
+          "package_name": "com.haidar.forus"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "911663879269-mnbsr6beobcai4doemos48askj71b9ml.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.haidar.forus",
+            "certificate_hash": "c8150e632c415701d85da2b9b1a5e9495e7e7795"
+          }
+        },
+        {
+          "client_id": "911663879269-006njooa5njderg7o05sju4bvtqaq3t7.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAMrj6itX85DEwPjPTo6kMFszFQdc4n6CE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "911663879269-006njooa5njderg7o05sju4bvtqaq3t7.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

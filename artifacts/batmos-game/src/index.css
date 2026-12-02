@@ -184,6 +184,31 @@ canvas#game-canvas {
   pointer-events: none; direction: ltr;
 }
 
+.door-action-button {
+  position: absolute;
+  left: 50%;
+  bottom: 148px;
+  transform: translateX(-50%);
+  z-index: 36;
+  min-width: 142px;
+  padding: 11px 17px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid rgba(255, 222, 158, 0.82);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(113, 70, 32, 0.96), rgba(62, 39, 23, 0.96));
+  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.45);
+  color: #fff4d9;
+  font: inherit;
+  font-weight: 800;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.door-action-button:active { transform: translateX(-50%) scale(0.96); }
+.door-action-button small { color: #e2cfac; font-size: 10px; font-weight: 500; }
+
 /* ═══════════════════════════════════════════
    CAMERA DRAG ZONE
 ═══════════════════════════════════════════ */

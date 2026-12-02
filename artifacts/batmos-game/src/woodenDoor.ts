@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 
 export const WOODEN_DOOR_COST = 6;
-export const WOODEN_DOOR_WIDTH = 0.9;
+export const WOODEN_DOOR_WIDTH = 2;
 export const WOODEN_DOOR_DEPTH = 0.14;
-export const WOODEN_DOOR_HEIGHT = 2.1;
+export const WOODEN_DOOR_HEIGHT = 2;
 
 export interface WoodenDoor {
   id: number;
@@ -12,6 +12,7 @@ export interface WoodenDoor {
   groundY: number;
   yaw: number;
   pin: string;
+  ownerId: string;
   root: THREE.Group;
   hinge: THREE.Group;
   isOpen: boolean;
@@ -51,6 +52,7 @@ export function createWoodenDoor(
   z: number,
   yaw: number,
   pin: string,
+  ownerId = 'local-player',
 ): WoodenDoor {
   const root = new THREE.Group();
   root.position.set(x, groundY, z);
@@ -58,10 +60,12 @@ export function createWoodenDoor(
 
   const frameColor = 0x59371f;
   const frameHighlight = 0x80552e;
-  addBox(root, [0.12, WOODEN_DOOR_HEIGHT + 0.12, 0.2], [-0.53, WOODEN_DOOR_HEIGHT / 2, 0], frameColor);
-  addBox(root, [0.12, WOODEN_DOOR_HEIGHT + 0.12, 0.2], [0.53, WOODEN_DOOR_HEIGHT / 2, 0], frameColor);
-  addBox(root, [1.18, 0.15, 0.22], [0, WOODEN_DOOR_HEIGHT + 0.04, 0], frameHighlight);
-  addBox(root, [0.98, 0.07, 0.18], [0, 0.08, 0], frameColor);
+  const frameHalfWidth = WOODEN_DOOR_WIDTH / 2 + 0.08;
+  const braceWidth = WOODEN_DOOR_WIDTH * 0.82;
+  addBox(root, [0.12, WOODEN_DOOR_HEIGHT + 0.12, 0.2], [-frameHalfWidth, WOODEN_DOOR_HEIGHT / 2, 0], frameColor);
+  addBox(root, [0.12, WOODEN_DOOR_HEIGHT + 0.12, 0.2], [frameHalfWidth, WOODEN_DOOR_HEIGHT / 2, 0], frameColor);
+  addBox(root, [WOODEN_DOOR_WIDTH + 0.28, 0.15, 0.22], [0, WOODEN_DOOR_HEIGHT + 0.04, 0], frameHighlight);
+  addBox(root, [WOODEN_DOOR_WIDTH + 0.08, 0.07, 0.18], [0, 0.08, 0], frameColor);
 
   const hinge = new THREE.Group();
   hinge.position.set(-WOODEN_DOOR_WIDTH / 2, 0.1, 0);
@@ -85,9 +89,9 @@ export function createWoodenDoor(
   }
 
   const braceColor = 0x57381f;
-  addBox(doorPanel, [0.78, 0.09, 0.035], [0, 0.36, 0.087], braceColor);
-  addBox(doorPanel, [0.78, 0.09, 0.035], [0, 1.73, 0.087], braceColor);
-  const diagonal = addBox(doorPanel, [0.82, 0.075, 0.035], [0.03, 1.04, 0.089], frameHighlight);
+  addBox(doorPanel, [braceWidth, 0.09, 0.035], [0, 0.36, 0.087], braceColor);
+  addBox(doorPanel, [braceWidth, 0.09, 0.035], [0, 1.62, 0.087], braceColor);
+  const diagonal = addBox(doorPanel, [WOODEN_DOOR_WIDTH * 0.88, 0.075, 0.035], [0.03, 1, 0.089], frameHighlight);
   diagonal.rotation.z = -0.48;
 
   const iron = woodMaterial(0x343b39, 0.4);
@@ -113,6 +117,7 @@ export function createWoodenDoor(
     groundY,
     yaw,
     pin,
+    ownerId,
     root,
     hinge,
     isOpen: false,
