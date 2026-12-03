@@ -7,6 +7,7 @@ import StorePanel, {
   type MarketInventory,
   type MarketOffer,
 } from './StorePanel';
+import WorldMap, { type WorldMapPoint, type WorldMapSnapshot } from './WorldMap';
 import {
   animateWoodenDoor,
   createWoodenDoor,
@@ -92,7 +93,7 @@ const GOOD_NAMES: Record<MarketGood, string> = {
 const CFG = {
   MAP_SIZE: 400,
   TERRAIN_SEGS: 80,
-  TERRAIN_BASE: 2.6,
+  TERRAIN_BASE: 2.3,
   TERRAIN_H: 2,
   TERRAIN_COLOR_HEIGHT: 7,
   TREE_COUNT: 200,
@@ -561,14 +562,6 @@ function getFarmPlacementIssue(
   return null;
 }
 
-// Camera-relative bearing: 0 = straight ahead, positive = right
-function getBearing(fromX: number, fromZ: number, toX: number, toZ: number, camYaw: number): number {
-  const dx = toX - fromX, dz = toZ - fromZ;
-  const fwd = -dx * Math.sin(camYaw) - dz * Math.cos(camYaw);
-  const rgt =  dx * Math.cos(camYaw) - dz * Math.sin(camYaw);
-  return Math.atan2(rgt, fwd);
-}
-
 // ══════════════════════════════════════════════════════════
 //  MESH BUILDERS
 // ══════════════════════════════════════════════════════════
@@ -970,7 +963,16 @@ export default function BatmosGame() {
   const [doorPin, setDoorPin] = useState('');
   const [doorPinConfirm, setDoorPinConfirm] = useState('');
   const [doorError, setDoorError] = useState('');
+  const [showWorldMap, setShowWorldMap] = useState(false);
+  const [worldMapData, setWorldMapData] = useState<WorldMapSnapshot>({
+    player: { x: 0, z: 0, heading: Math.PI },
+    food: null,
+    water: null,
+    mate: null,
+    home: null,
+  });
   const doorDialogRef = useRef<DoorDialog | null>(null);
+  const worldMapOpenRef = useRef(false);
   const buildModeRef = useRef(false);
   const placementItemRef = useRef<FarmKind | null>(null);
   const buildMaterialRef = useRef<BuildingMaterial>('stone');
@@ -982,10 +984,6 @@ export default function BatmosGame() {
   const joystickCenterRef  = useRef<{ id:number; cx:number; cy:number } | null>(null);
   const lastBuildTouchAtRef = useRef(0);
   const [joystickKnob, setJoystickKnob] = useState({ x:0, y:0 });
-  const [compassData, setCompassData] = useState<{
-    foodAngle:number|null; waterAngle:number|null; mateAngle:number|null;
-  }>({ foodAngle:null, waterAngle:null, mateAngle:null });
-
   const threeRef = useRef<{
     renderer: THREE.WebGLRenderer;
     scene: THREE.Scene;
@@ -1053,6 +1051,26 @@ export default function BatmosGame() {
     setDoorError('');
   }, []);
 
+  const openWorldMap = useCallback(() => {
+    worldMapOpenRef.current = true;
+    if (threeRef.current) {
+      threeRef.current.keys = {};
+      threeRef.current.mouseButtonHeld = false;
+    }
+    touchMoveRef.current = { x: 0, y: 0 };
+    joystickCenterRef.current = null;
+    if (document.pointerLockElement) document.exitPointerLock();
+    setShowWorldMap(true);
+  }, []);
+
+  const closeWorldMap = useCallback(() => {
+    worldMapOpenRef.current = false;
+    touchMoveRef.current = { x: 0, y: 0 };
+    joystickCenterRef.current = null;
+    setJoystickKnob({ x: 0, y: 0 });
+    setShowWorldMap(false);
+  }, []);
+
   // ── POINTER LOCK ──────────────────────────────────────
   useEffect(() => {
     const onPL  = () => { if (threeRef.current) threeRef.current.pointerLocked = true; };
@@ -1083,6 +1101,8 @@ export default function BatmosGame() {
     placementItemRef.current = null;
     setPlacementItem(null);
     setShowStore(false);
+    worldMapOpenRef.current = false;
+    setShowWorldMap(false);
     buildModeRef.current = false;
     buildMaterialRef.current = 'stone';
     buildActionRef.current = 'place';
@@ -1376,6 +1396,13 @@ export default function BatmosGame() {
       startX=(Math.random()-0.5)*60; startZ=(Math.random()-0.5)*60;
     }
     const playerPos = new THREE.Vector3(startX, terrainH(startX,startZ)+aDef.eyeH, startZ);
+    setWorldMapData({
+      player: { x: startX, z: startZ, heading: Math.PI },
+      food: null,
+      water: null,
+      mate: null,
+      home: null,
+    });
     const playerVel = new THREE.Vector3();
     camera.position.copy(playerPos);
 
@@ -1405,6 +1432,13 @@ export default function BatmosGame() {
 
     // ── INPUT ─────────────────────────────────────────
     const onKey = (e: KeyboardEvent, down: boolean) => {
+      if (worldMapOpenRef.current) {
+        if (down && e.code === 'Escape') {
+          e.preventDefault();
+          closeWorldMap();
+        }
+        return;
+      }
       if (stateRef.current.phase !== 'playing') return;
       if (doorDialogRef.current) {
         if (down && e.code === 'Escape') {
@@ -2007,25 +2041,56 @@ export default function BatmosGame() {
         });
       }
 
-      // ── COMPASS UPDATE ───────────────────────────
+      // ── WORLD MAP UPDATE ─────────────────────────
       t.compassTimer += dt;
       if (t.compassTimer >= 0.2) {
         t.compassTimer = 0;
-        const px=t.playerPos.x, pz=t.playerPos.z, cy=t.camYaw;
-        // Nearest food
-        let fAngle: number|null=null, fDist=Infinity;
-        for (const f of t.foods) { if (!f.eaten) { const d=(f.pos.x-px)**2+(f.pos.z-pz)**2; if (d<fDist) { fDist=d; fAngle=getBearing(px,pz,f.pos.x,f.pos.z,cy); } } }
-        // Nearest water (terrain scan)
-        let wAngle: number|null=null, wDist=Infinity;
+        const px = t.playerPos.x, pz = t.playerPos.z;
+        let food: WorldMapPoint | null = null;
+        let foodDistance = Infinity;
+        for (const item of t.foods) {
+          if (item.eaten) continue;
+          const distance = (item.pos.x - px) ** 2 + (item.pos.z - pz) ** 2;
+          if (distance < foodDistance) {
+            foodDistance = distance;
+            food = { x: item.pos.x, z: item.pos.z };
+          }
+        }
+
+        let water: WorldMapPoint | null = null;
+        let waterDistance = Infinity;
         for (let a=0;a<16;a++) {
           const ang=(a/16)*Math.PI*2;
           for (let r=10;r<=120;r+=10) {
             const wx=px+Math.cos(ang)*r, wz=pz+Math.sin(ang)*r;
-            if (terrainH(wx,wz)<CFG.WATER_LEVEL) { const d=r*r; if (d<wDist) { wDist=d; wAngle=getBearing(px,pz,wx,wz,cy); } break; }
+            if (terrainH(wx,wz)<CFG.WATER_LEVEL) {
+              const distance = r * r;
+              if (distance < waterDistance) {
+                waterDistance = distance;
+                water = { x: wx, z: wz };
+              }
+              break;
+            }
           }
         }
-        const mAngle=(t.mateBot&&t.mateBot.alive)?getBearing(px,pz,t.mateBot.pos.x,t.mateBot.pos.z,cy):null;
-        setCompassData({ foodAngle:fAngle, waterAngle:wAngle, mateAngle:mAngle });
+
+        const mate = t.mateBot?.alive
+          ? { x: t.mateBot.pos.x, z: t.mateBot.pos.z }
+          : null;
+        let home: WorldMapPoint | null = null;
+        for (const door of t.doors) {
+          if (door.ownerId === LOCAL_PLAYER_OWNER_ID) {
+            home = { x: door.x, z: door.z };
+          }
+        }
+
+        setWorldMapData({
+          player: { x: px, z: pz, heading: t.playerFacing },
+          food,
+          water,
+          mate,
+          home,
+        });
       }
 
       // ── CHECK DEATH ──────────────────────────────
@@ -2052,7 +2117,7 @@ export default function BatmosGame() {
       renderer.dispose();
     };
     threeRef.current!.animFrame = requestAnimationFrame(gameLoop);
-  }, [closeDoorDialog]);
+  }, [closeDoorDialog, closeWorldMap]);
 
   // ── INTERACTION HANDLER ───────────────────────────────
   const handleInteract = useCallback((target?: CollectibleAction) => {
@@ -2926,29 +2991,16 @@ export default function BatmosGame() {
             </button>
           )}
 
-          {/* ── MINI COMPASS ─────────────────────────── */}
-          <div className={`mini-compass${placementItem ? ' farm-placement-active' : ''}`}>
-            <div className="compass-center-dot"/>
-            {compassData.foodAngle !== null && (
-              <div className="compass-indicator" style={{
-                left:`calc(50% + ${Math.sin(compassData.foodAngle)*24}px)`,
-                top:`calc(50% - ${Math.cos(compassData.foodAngle)*24}px)`,
-              }}>🌿</div>
-            )}
-            {compassData.waterAngle !== null && (
-              <div className="compass-indicator" style={{
-                left:`calc(50% + ${Math.sin(compassData.waterAngle)*24}px)`,
-                top:`calc(50% - ${Math.cos(compassData.waterAngle)*24}px)`,
-              }}>💧</div>
-            )}
-            {compassData.mateAngle !== null && (
-              <div className="compass-indicator" style={{
-                left:`calc(50% + ${Math.sin(compassData.mateAngle)*24}px)`,
-                top:`calc(50% - ${Math.cos(compassData.mateAngle)*24}px)`,
-              }}>💛</div>
-            )}
-            <div className="compass-label-top">N</div>
-          </div>
+          <WorldMap
+            snapshot={worldMapData}
+            worldSize={CFG.MAP_SIZE}
+            waterLevel={CFG.WATER_LEVEL}
+            terrainHeight={terrainH}
+            expanded={showWorldMap}
+            placementActive={Boolean(placementItem)}
+            onOpen={openWorldMap}
+            onClose={closeWorldMap}
+          />
 
           {/* ── VIRTUAL JOYSTICK ─────────────────────── */}
           <div
