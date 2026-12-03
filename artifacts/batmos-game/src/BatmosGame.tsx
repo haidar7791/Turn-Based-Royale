@@ -92,8 +92,9 @@ const GOOD_NAMES: Record<MarketGood, string> = {
 const CFG = {
   MAP_SIZE: 400,
   TERRAIN_SEGS: 80,
-  TERRAIN_BASE: 4.2,
-  TERRAIN_H: 7,
+  TERRAIN_BASE: 2.6,
+  TERRAIN_H: 2,
+  TERRAIN_COLOR_HEIGHT: 7,
   TREE_COUNT: 200,
   ROCK_COUNT: 54,
   GRASS_PATCH_COUNT: 220,
@@ -189,7 +190,7 @@ type DoorActionPrompt = {
 };
 
 // ══════════════════════════════════════════════════════════
-//  TERRAIN NOISE
+//  LOWLAND TERRAIN
 // ══════════════════════════════════════════════════════════
 const noise2D = createNoise2D();
 function terrainH(x: number, z: number): number {
@@ -1132,7 +1133,7 @@ export default function BatmosGame() {
       const x = pos.getX(i), z = pos.getZ(i);
       const h = terrainH(x, z);
       pos.setY(i, h);
-      const t2 = Math.max(0, (h - (CFG.WATER_LEVEL + 0.35)) / (CFG.TERRAIN_H * 0.58));
+      const t2 = Math.max(0, (h - (CFG.WATER_LEVEL + 0.35)) / (CFG.TERRAIN_COLOR_HEIGHT * 0.58));
       let r, gr, b;
       if (h < CFG.WATER_LEVEL+0.5)  { r=0.76; gr=0.70; b=0.50; }
       else if (t2 < 0.72)            { r=0.34; gr=0.58; b=0.25; }
