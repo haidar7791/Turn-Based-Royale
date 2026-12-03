@@ -6,6 +6,11 @@ export interface WorldMapPoint {
   z: number;
 }
 
+export interface WorldMapPath {
+  id: string;
+  points: WorldMapPoint[];
+}
+
 export interface WorldMapSnapshot {
   player: WorldMapPoint & { heading: number };
   food: WorldMapPoint | null;
@@ -16,6 +21,10 @@ export interface WorldMapSnapshot {
 
 interface WorldMapProps {
   snapshot: WorldMapSnapshot;
+  roads: WorldMapPath[];
+  bridges: WorldMapPath[];
+  piers: WorldMapPath[];
+  harbor: WorldMapPoint;
   worldSize: number;
   waterLevel: number;
   terrainHeight(x: number, z: number): number;
@@ -27,6 +36,10 @@ interface WorldMapProps {
 
 interface MapSurfaceProps {
   snapshot: WorldMapSnapshot;
+  roads: WorldMapPath[];
+  bridges: WorldMapPath[];
+  piers: WorldMapPath[];
+  harbor: WorldMapPoint;
   worldSize: number;
   waterLevel: number;
   terrainHeight(x: number, z: number): number;
@@ -38,8 +51,18 @@ function mapPosition(point: WorldMapPoint, worldSize: number) {
   return { left: `${percent(point.x)}%`, top: `${percent(point.z)}%` };
 }
 
+function mapSvgPoint(point: WorldMapPoint, worldSize: number, padding = 2): string {
+  const x = Math.max(padding, Math.min(100 - padding, (point.x / worldSize + 0.5) * 100));
+  const y = Math.max(padding, Math.min(100 - padding, (point.z / worldSize + 0.5) * 100));
+  return `${x},${y}`;
+}
+
 function MapSurface({
   snapshot,
+  roads,
+  bridges,
+  piers,
+  harbor,
   worldSize,
   waterLevel,
   terrainHeight,
@@ -91,6 +114,38 @@ function MapSurface({
   return (
     <div className={`world-map-surface world-map-surface--${detail}`}>
       <canvas ref={terrainCanvasRef} className="world-map-terrain" aria-hidden="true" />
+      <svg className="world-map-routes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        {roads.map(road => {
+          const points = road.points.map(point => mapSvgPoint(point, worldSize)).join(' ');
+          return (
+            <g key={road.id}>
+              <polyline className="world-map-road-edge" points={points} />
+              <polyline className="world-map-road-line" points={points} />
+            </g>
+          );
+        })}
+        {bridges.map(bridge => (
+          <polyline
+            key={bridge.id}
+            className="world-map-bridge-line"
+            points={bridge.points.map(point => mapSvgPoint(point, worldSize)).join(' ')}
+          />
+        ))}
+        {piers.map(pier => (
+          <polyline
+            key={pier.id}
+            className="world-map-pier-line"
+            points={pier.points.map(point => mapSvgPoint(point, worldSize)).join(' ')}
+          />
+        ))}
+        <g
+          className="world-map-harbor"
+          transform={`translate(${mapSvgPoint(harbor, worldSize, 6)})`}
+        >
+          <circle r="3.3" />
+          <text y="1.8">⚓</text>
+        </g>
+      </svg>
       <span className="world-map-north" aria-hidden="true">N</span>
       {snapshot.home && (
         <span
@@ -140,6 +195,10 @@ function MapSurface({
 
 export default function WorldMap({
   snapshot,
+  roads,
+  bridges,
+  piers,
+  harbor,
   worldSize,
   waterLevel,
   terrainHeight,
@@ -159,6 +218,10 @@ export default function WorldMap({
       >
         <MapSurface
           snapshot={snapshot}
+          roads={roads}
+          bridges={bridges}
+          piers={piers}
+          harbor={harbor}
           worldSize={worldSize}
           waterLevel={waterLevel}
           terrainHeight={terrainHeight}
@@ -191,6 +254,10 @@ export default function WorldMap({
             </header>
             <MapSurface
               snapshot={snapshot}
+              roads={roads}
+              bridges={bridges}
+              piers={piers}
+              harbor={harbor}
               worldSize={worldSize}
               waterLevel={waterLevel}
               terrainHeight={terrainHeight}
@@ -202,6 +269,9 @@ export default function WorldMap({
               <span><i className="world-map-legend__water">●</i> الماء</span>
               <span><i className="world-map-legend__food">●</i> الطعام</span>
               <span><i className="world-map-legend__mate">●</i> الشريك</span>
+              <span><i className="world-map-legend__road" /> طريق</span>
+              <span><i className="world-map-legend__bridge" /> جسر</span>
+              <span><i className="world-map-legend__harbor">⚓</i> ميناء</span>
             </footer>
           </section>
         </div>

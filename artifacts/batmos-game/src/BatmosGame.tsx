@@ -9,6 +9,14 @@ import StorePanel, {
 } from './StorePanel';
 import WorldMap, { type WorldMapPoint, type WorldMapSnapshot } from './WorldMap';
 import {
+  addWaterwaysToTerrain,
+  buildWorldInfrastructure,
+  disposeWorldInfrastructure,
+  getWorldSurfaceHeightAt,
+  isNearWorldRoad,
+  type WorldInfrastructureLayout,
+} from './worldInfrastructure';
+import {
   animateWoodenDoor,
   createWoodenDoor,
   disposeWoodenDoor,
@@ -195,11 +203,12 @@ type DoorActionPrompt = {
 // ══════════════════════════════════════════════════════════
 const noise2D = createNoise2D();
 function terrainH(x: number, z: number): number {
-  return CFG.TERRAIN_BASE + (
+  const baseHeight = CFG.TERRAIN_BASE + (
     noise2D(x / 135, z / 135) * 0.52 +
     noise2D(x / 55, z / 55) * 0.10 +
     noise2D(x / 24, z / 24) * 0.025
   ) * CFG.TERRAIN_H;
+  return addWaterwaysToTerrain(baseHeight, x, z, CFG.MAP_SIZE);
 }
 
 function normalizeBuildingTarget(target: BuildingTarget, material: BuildingMaterial): BuildingTarget {
@@ -1013,6 +1022,7 @@ export default function BatmosGame() {
     doors: WoodenDoor[];
     farmPlots: FarmPlot[];
     buildingDebris: BuildingDebris[];
+    infrastructure: WorldInfrastructureLayout;
     highlightedBuildingBlock: BuildingBlock | null;
     fadedBuildingBlocks: Set<BuildingBlock>;
     buildingPreview: THREE.Mesh;
@@ -1176,6 +1186,13 @@ export default function BatmosGame() {
     waterPlane.position.y = CFG.WATER_LEVEL;
     scene.add(waterPlane);
 
+    // These features use the same height function as the rendered world/map.
+    const infrastructure = buildWorldInfrastructure(S, CFG.WATER_LEVEL, terrainH);
+    scene.add(infrastructure.group);
+    const clearPaths = [...infrastructure.roads, ...infrastructure.piers];
+    const nearHarbor = (x: number, z: number) =>
+      Math.hypot(x - infrastructure.harbor.x, z - infrastructure.harbor.z) < 12;
+
     // ── TREES ────────────────────────────────────────
     const harvestables: Harvestable[] = [];
     const buildingBlocks: BuildingBlock[] = [];
@@ -1183,7 +1200,11 @@ export default function BatmosGame() {
     for (let i = 0; i < CFG.TREE_COUNT; i++) {
       const tx = (Math.random()-0.5)*(S-20), tz = (Math.random()-0.5)*(S-20);
       const ty = terrainH(tx, tz);
-      if (ty < CFG.WATER_LEVEL+0.4) continue;
+      if (
+        ty < CFG.WATER_LEVEL + 0.4 ||
+        isNearWorldRoad(clearPaths, tx, tz, 5.4) ||
+        nearHarbor(tx, tz)
+      ) continue;
       const tg = new THREE.Group();
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.25,0.35,2.2+Math.random()*1.5,7), mat(0x5a3a1a));
       trunk.position.y = 1.3; trunk.castShadow = true; tg.add(trunk);
@@ -1204,7 +1225,11 @@ export default function BatmosGame() {
     for (let i = 0; i < CFG.ROCK_COUNT; i++) {
       const rx = (Math.random()-0.5)*(S-20), rz = (Math.random()-0.5)*(S-20);
       const ry = terrainH(rx, rz);
-      if (ry < CFG.WATER_LEVEL) continue;
+      if (
+        ry < CFG.WATER_LEVEL ||
+        isNearWorldRoad(clearPaths, rx, rz, 4.2) ||
+        nearHarbor(rx, rz)
+      ) continue;
       const s = 0.5+Math.random()*1.8;
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(s,0), mat(0x808070+Math.floor(Math.random()*0x101010)));
       rock.position.set(rx, ry+s*0.4, rz); rock.rotation.set(Math.random(),Math.random(),Math.random());
@@ -1294,7 +1319,11 @@ export default function BatmosGame() {
       const gx = (Math.random() - 0.5) * (S - 20);
       const gz = (Math.random() - 0.5) * (S - 20);
       const gy = terrainH(gx, gz);
-      if (gy < CFG.WATER_LEVEL + 0.3) continue;
+      if (
+        gy < CFG.WATER_LEVEL + 0.3 ||
+        isNearWorldRoad(clearPaths, gx, gz, 4.5) ||
+        nearHarbor(gx, gz)
+      ) continue;
 
       for (let blade = 0; blade < 3; blade++) {
         const angle = Math.random() * Math.PI * 2;
@@ -1325,7 +1354,11 @@ export default function BatmosGame() {
     for (let i = 0; i < CFG.FOOD_COUNT; i++) {
       const fx = (Math.random()-0.5)*(S-30), fz = (Math.random()-0.5)*(S-30);
       const fy = terrainH(fx, fz);
-      if (fy < CFG.WATER_LEVEL+0.5) continue;
+      if (
+        fy < CFG.WATER_LEVEL + 0.5 ||
+        isNearWorldRoad(clearPaths, fx, fz, 4.5) ||
+        nearHarbor(fx, fz)
+      ) continue;
       const kind: FoodNode['kind'] = aDef.diet==='herb'?'grass':aDef.diet==='carn'?'meat':(Math.random()>0.5?'grass':'berry');
       let fMesh: THREE.Mesh;
       if (kind==='grass')      fMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.9,0.7,0.25,8), mat(0x44aa44));
@@ -1419,6 +1452,7 @@ export default function BatmosGame() {
       animFrame:0,
       pointerLocked:false,
       mateBot, mateMarker,
+      infrastructure,
       compassTimer:0,
       harvestables, buildingBlocks, doors, farmPlots, buildingDebris:[],
       highlightedBuildingBlock:null, fadedBuildingBlocks:new Set(),
@@ -1558,7 +1592,15 @@ export default function BatmosGame() {
       moveWithWorldCollision(t.playerPos, move.x, move.z, t.harvestables, t.buildingBlocks, t.doors, aDef2.eyeH);
 
       // Terrain collision
-      const groundY = terrainH(t.playerPos.x, t.playerPos.z);
+      const roadOrPierY = getWorldSurfaceHeightAt(
+        t.infrastructure.walkableSurfaces,
+        t.playerPos.x,
+        t.playerPos.z,
+      );
+      const groundY = Math.max(
+        terrainH(t.playerPos.x, t.playerPos.z),
+        roadOrPierY ?? Number.NEGATIVE_INFINITY,
+      );
       const eyeBase = groundY + aDef2.eyeH;
       if (t.playerPos.y < eyeBase) { t.playerPos.y = eyeBase; t.playerVel.y = 0; t.onGround = true; }
       else                         { t.onGround = false; }
@@ -2850,6 +2892,7 @@ export default function BatmosGame() {
     if (threeRef.current) {
       saveEconomy(stateRef.current, threeRef.current.farmPlots);
       cancelAnimationFrame(threeRef.current.animFrame);
+      disposeWorldInfrastructure(threeRef.current.infrastructure);
       threeRef.current.renderer.dispose();
       threeRef.current.scene.clear();
       threeRef.current = null;
@@ -2874,6 +2917,7 @@ export default function BatmosGame() {
       if (!threeRef.current) return;
       saveEconomy(stateRef.current, threeRef.current.farmPlots);
       cancelAnimationFrame(threeRef.current.animFrame);
+      disposeWorldInfrastructure(threeRef.current.infrastructure);
       threeRef.current.renderer.dispose();
     };
   }, []);
@@ -2884,6 +2928,7 @@ export default function BatmosGame() {
   const phase = ui.phase;
   const aDef  = ANIMALS[ui.animal] || ANIMALS.human;
   const questsDoneCount = ui.quests.filter(q=>q.done).length;
+  const worldInfrastructure = threeRef.current?.infrastructure;
 
   return (
     <div id="batmos-root">
@@ -2996,6 +3041,10 @@ export default function BatmosGame() {
             worldSize={CFG.MAP_SIZE}
             waterLevel={CFG.WATER_LEVEL}
             terrainHeight={terrainH}
+            roads={worldInfrastructure?.roads ?? []}
+            bridges={worldInfrastructure?.bridges ?? []}
+            piers={worldInfrastructure?.piers ?? []}
+            harbor={worldInfrastructure?.harbor ?? { x: 0, z: 0 }}
             expanded={showWorldMap}
             placementActive={Boolean(placementItem)}
             onOpen={openWorldMap}

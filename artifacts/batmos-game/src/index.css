@@ -426,6 +426,39 @@ canvas#game-canvas {
   height: 100%;
   image-rendering: auto;
 }
+.world-map-routes {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.world-map-road-edge,
+.world-map-road-line,
+.world-map-bridge-line,
+.world-map-pier-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.world-map-road-edge { stroke: rgba(235, 220, 166, 0.9); stroke-width: 2.6; }
+.world-map-road-line { stroke: #514d42; stroke-width: 1.4; }
+.world-map-bridge-line { stroke: #c89254; stroke-width: 3.4; }
+.world-map-pier-line { stroke: #94724a; stroke-width: 1.7; }
+.world-map-harbor circle {
+  fill: #edc964;
+  stroke: #332717;
+  stroke-width: 0.9;
+}
+.world-map-harbor text {
+  fill: #382914;
+  font-size: 5px;
+  font-weight: 900;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
 .world-map-north {
   position: absolute;
   z-index: 2;
@@ -575,6 +608,9 @@ canvas#game-canvas {
 .world-map-legend__water { background: #1c698f; }
 .world-map-legend__food { background: #91c761; }
 .world-map-legend__mate { background: #f0d65d; }
+.world-map-legend__road { width: 16px !important; height: 3px !important; border-radius: 2px !important; background: #827a61; }
+.world-map-legend__bridge { width: 16px !important; height: 4px !important; border-radius: 2px !important; background: #c89254; }
+.world-map-legend__harbor { color: #332717; background: #edc964; font-weight: 900; }
 
 /* ═══════════════════════════════════════════
    QUEST PANEL (toggle with Q)
