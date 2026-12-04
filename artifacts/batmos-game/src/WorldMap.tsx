@@ -110,6 +110,13 @@ function MapSurface({
   }, [detail, terrainHeight, waterLevel, worldSize]);
 
   const playerRotation = `${((Math.PI - snapshot.player.heading) * 180) / Math.PI}deg`;
+  const mapFeatureScale = 400 / worldSize;
+  const routeStyles = {
+    roadEdge: { strokeWidth: Math.max(0.95, 2.6 * mapFeatureScale) },
+    roadLine: { strokeWidth: Math.max(0.6, 1.4 * mapFeatureScale) },
+    bridge: { strokeWidth: Math.max(1.15, 3.4 * mapFeatureScale) },
+    pier: { strokeWidth: Math.max(0.75, 1.7 * mapFeatureScale) },
+  };
 
   return (
     <div className={`world-map-surface world-map-surface--${detail}`}>
@@ -119,8 +126,8 @@ function MapSurface({
           const points = road.points.map(point => mapSvgPoint(point, worldSize)).join(' ');
           return (
             <g key={road.id}>
-              <polyline className="world-map-road-edge" points={points} />
-              <polyline className="world-map-road-line" points={points} />
+              <polyline className="world-map-road-edge" style={routeStyles.roadEdge} points={points} />
+              <polyline className="world-map-road-line" style={routeStyles.roadLine} points={points} />
             </g>
           );
         })}
@@ -128,6 +135,7 @@ function MapSurface({
           <polyline
             key={bridge.id}
             className="world-map-bridge-line"
+            style={routeStyles.bridge}
             points={bridge.points.map(point => mapSvgPoint(point, worldSize)).join(' ')}
           />
         ))}
@@ -135,6 +143,7 @@ function MapSurface({
           <polyline
             key={pier.id}
             className="world-map-pier-line"
+            style={routeStyles.pier}
             points={pier.points.map(point => mapSvgPoint(point, worldSize)).join(' ')}
           />
         ))}

@@ -99,7 +99,7 @@ const GOOD_NAMES: Record<MarketGood, string> = {
 //  CONFIG
 // ══════════════════════════════════════════════════════════
 const CFG = {
-  MAP_SIZE: 400,
+  MAP_SIZE: 1600,
   TERRAIN_SEGS: 80,
   TERRAIN_BASE: 2.3,
   TERRAIN_H: 2,
@@ -124,6 +124,7 @@ const CFG = {
   JUMP_FORCE: 7.4,
   GRAVITY: -18,
 };
+const BASE_WORLD_SIZE = 400;
 const LOCAL_PLAYER_OWNER_ID = 'local-player';
 
 // ══════════════════════════════════════════════════════════
@@ -1098,6 +1099,13 @@ export default function BatmosGame() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const S = CFG.MAP_SIZE;
+    const worldScale = S / BASE_WORLD_SIZE;
+    const terrainSegments = Math.round(CFG.TERRAIN_SEGS * worldScale);
+    const treeCount = Math.round(CFG.TREE_COUNT * worldScale);
+    const rockCount = Math.round(CFG.ROCK_COUNT * worldScale);
+    const grassPatchCount = Math.round(CFG.GRASS_PATCH_COUNT * worldScale);
+    const foodCount = Math.round(CFG.FOOD_COUNT * worldScale);
+    const botCount = Math.round(CFG.BOT_COUNT * Math.sqrt(worldScale));
     const quests = makeQuests(animal);
     const savedEconomy = readSavedEconomy();
     stateRef.current = {
@@ -1145,9 +1153,9 @@ export default function BatmosGame() {
     sun.position.set(120, 200, 80);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 1; sun.shadow.camera.far = 500;
-    sun.shadow.camera.left = sun.shadow.camera.bottom = -200;
-    sun.shadow.camera.right = sun.shadow.camera.top = 200;
+    sun.shadow.camera.near = 1; sun.shadow.camera.far = S * 1.4;
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -S / 2;
+    sun.shadow.camera.right = sun.shadow.camera.top = S / 2;
     scene.add(sun);
     const sky = new THREE.HemisphereLight(0xb9e4ff, 0x66894a, 0.8);
     scene.add(sky);
@@ -1155,7 +1163,7 @@ export default function BatmosGame() {
     const camera = new THREE.PerspectiveCamera(70, canvas.clientWidth / canvas.clientHeight, 0.1, 600);
 
     // ── TERRAIN ──────────────────────────────────────
-    const tGeo = new THREE.PlaneGeometry(S, S, CFG.TERRAIN_SEGS, CFG.TERRAIN_SEGS);
+    const tGeo = new THREE.PlaneGeometry(S, S, terrainSegments, terrainSegments);
     tGeo.rotateX(-Math.PI / 2);
     const pos = tGeo.attributes.position;
     const colors: number[] = [];
@@ -1197,7 +1205,7 @@ export default function BatmosGame() {
     const harvestables: Harvestable[] = [];
     const buildingBlocks: BuildingBlock[] = [];
     const doors: WoodenDoor[] = [];
-    for (let i = 0; i < CFG.TREE_COUNT; i++) {
+    for (let i = 0; i < treeCount; i++) {
       const tx = (Math.random()-0.5)*(S-20), tz = (Math.random()-0.5)*(S-20);
       const ty = terrainH(tx, tz);
       if (
@@ -1222,7 +1230,7 @@ export default function BatmosGame() {
     }
 
     // ── ROCKS ────────────────────────────────────────
-    for (let i = 0; i < CFG.ROCK_COUNT; i++) {
+    for (let i = 0; i < rockCount; i++) {
       const rx = (Math.random()-0.5)*(S-20), rz = (Math.random()-0.5)*(S-20);
       const ry = terrainH(rx, rz);
       if (
@@ -1235,7 +1243,7 @@ export default function BatmosGame() {
       rock.position.set(rx, ry+s*0.4, rz); rock.rotation.set(Math.random(),Math.random(),Math.random());
       rock.castShadow = true; rock.receiveShadow = true; scene.add(rock);
       harvestables.push({
-        id:CFG.TREE_COUNT+i, mesh:rock, pos:new THREE.Vector3(rx,ry+s*0.4,rz),
+        id:treeCount+i, mesh:rock, pos:new THREE.Vector3(rx,ry+s*0.4,rz),
         kind:'rock', hitsRemaining:5, totalHits:5, alive:true, hitTimer:0, collisionRadius:s,
         baseRotation:rock.rotation.clone(), baseScale:rock.scale.clone(),
       });
@@ -1304,7 +1312,7 @@ export default function BatmosGame() {
     const grass = new THREE.InstancedMesh(
       grassGeometry,
       grassMaterial,
-      CFG.GRASS_PATCH_COUNT * 3,
+      grassPatchCount * 3,
     );
     grass.castShadow = false;
     grass.receiveShadow = false;
@@ -1315,7 +1323,7 @@ export default function BatmosGame() {
     ];
     const grassBlade = new THREE.Object3D();
     let grassIndex = 0;
-    for (let patch = 0; patch < CFG.GRASS_PATCH_COUNT; patch++) {
+    for (let patch = 0; patch < grassPatchCount; patch++) {
       const gx = (Math.random() - 0.5) * (S - 20);
       const gz = (Math.random() - 0.5) * (S - 20);
       const gy = terrainH(gx, gz);
@@ -1351,7 +1359,7 @@ export default function BatmosGame() {
     // ── FOOD NODES ───────────────────────────────────
     const aDef = ANIMALS[animal];
     const foods: FoodNode[] = [];
-    for (let i = 0; i < CFG.FOOD_COUNT; i++) {
+    for (let i = 0; i < foodCount; i++) {
       const fx = (Math.random()-0.5)*(S-30), fz = (Math.random()-0.5)*(S-30);
       const fy = terrainH(fx, fz);
       if (
@@ -1375,7 +1383,7 @@ export default function BatmosGame() {
     const bots: BotAnimal[] = [];
     let mateBot: BotAnimal | null = null;
 
-    for (let i = 0; i < CFG.BOT_COUNT; i++) {
+    for (let i = 0; i < botCount; i++) {
       let bx=(Math.random()-0.5)*(S-40), bz=(Math.random()-0.5)*(S-40), by=terrainH(bx,bz);
       while (by < CFG.WATER_LEVEL+1) { bx=(Math.random()-0.5)*(S-40); bz=(Math.random()-0.5)*(S-40); by=terrainH(bx,bz); }
       let role: BotRole, bKey: AnimalKey;

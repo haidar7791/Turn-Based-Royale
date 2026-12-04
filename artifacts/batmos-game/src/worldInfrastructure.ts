@@ -296,16 +296,21 @@ export function buildWorldInfrastructure(
   const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x4a382b, roughness: 0.88 });
   const signMaterial = new THREE.MeshStandardMaterial({ color: 0x4886a4, roughness: 0.72 });
 
-  const harborZ = 20;
+  const halfSize = worldSize / 2;
+  const roadEnd = halfSize - 28;
+  const crossRoadOffset = worldSize * 0.28;
+  const westRoadX = -worldSize * 0.18;
+  const eastRoadX = worldSize * 0.22;
+  const harborZ = 0;
   const shore = findEasternShore(worldSize, harborZ, waterLevel, terrainHeight);
   const dockStartX = shore.landX - 2;
   const dockEndX = Math.min(worldSize / 2 - 2, shore.waterX + 12);
   const roads: WorldMapPath[] = [
-    { id: 'north-road', points: [{ x: -174, z: -112 }, { x: 174, z: -112 }] },
-    { id: 'coast-road', points: [{ x: -174, z: harborZ }, { x: dockStartX, z: harborZ }] },
-    { id: 'south-road', points: [{ x: -174, z: 112 }, { x: 174, z: 112 }] },
-    { id: 'west-road', points: [{ x: -72, z: -172 }, { x: -72, z: 172 }] },
-    { id: 'east-road', points: [{ x: 88, z: -172 }, { x: 88, z: 172 }] },
+    { id: 'north-road', points: [{ x: -roadEnd, z: -crossRoadOffset }, { x: roadEnd, z: -crossRoadOffset }] },
+    { id: 'coast-road', points: [{ x: -roadEnd, z: harborZ }, { x: dockStartX, z: harborZ }] },
+    { id: 'south-road', points: [{ x: -roadEnd, z: crossRoadOffset }, { x: roadEnd, z: crossRoadOffset }] },
+    { id: 'west-road', points: [{ x: westRoadX, z: -roadEnd }, { x: westRoadX, z: roadEnd }] },
+    { id: 'east-road', points: [{ x: eastRoadX, z: -roadEnd }, { x: eastRoadX, z: roadEnd }] },
   ];
 
   const roadVertices: number[] = [];
