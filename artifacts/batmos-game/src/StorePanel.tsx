@@ -1,15 +1,11 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
-  Apple,
   ArrowDownToLine,
-  ArrowUpFromLine,
   Axe,
   Clock3,
   Coins,
   Leaf,
-  Minus,
   Package,
-  Plus,
   ShoppingBasket,
   Sprout,
   TreeDeciduous,
@@ -33,18 +29,16 @@ export interface MarketOffer {
 }
 export interface StorePanelProps {
   inventory: MarketInventory;
-  sellPrices: Record<MarketGood, number>;
   offers: MarketOffer[];
   storageLevels: Record<StorageKind, number>;
   placementItem: FarmKind | null;
   onClose(): void;
-  onSell(good: MarketGood, quantity: number): void;
   onBuy(kind: FarmKind): void;
   onBuildStorage(kind: StorageKind): void;
   onCancelPlacement(): void;
 }
 
-type MarketTab = "sell" | "buy" | "storage";
+type MarketTab = "buy" | "storage";
 
 const GOODS: { kind: MarketGood; title: string; category: string }[] = [
   { kind: "wood", title: "خشب", category: "مواد" },
@@ -58,11 +52,6 @@ const GOODS: { kind: MarketGood; title: string; category: string }[] = [
   { kind: "lemon", title: "ليمون", category: "ثمار" },
 ];
 
-const goodIcons: Record<MarketGood, typeof Axe> = {
-  wood: Axe, stone: TreeDeciduous, meat: Leaf, wheat: Wheat, corn: Sprout, onion: Sprout,
-  apple: Apple, orange: Apple, lemon: Apple,
-};
-
 function formatTime(seconds: number) {
   if (seconds < 60) return `${seconds} ثانية`;
   const minutes = Math.floor(seconds / 60);
@@ -71,13 +60,9 @@ function formatTime(seconds: number) {
 }
 
 export default function StorePanel({
-  inventory, sellPrices, offers, storageLevels, placementItem, onClose, onSell, onBuy, onBuildStorage, onCancelPlacement,
+  inventory, offers, storageLevels, placementItem, onClose, onBuy, onBuildStorage, onCancelPlacement,
 }: StorePanelProps) {
-  const [tab, setTab] = useState<MarketTab>("sell");
-  const [quantities, setQuantities] = useState<Record<MarketGood, number>>(() => ({
-    wood: 1, stone: 1, meat: 1, wheat: 1, corn: 1, onion: 1, apple: 1, orange: 1, lemon: 1,
-  }));
-  const availableGoods = useMemo(() => GOODS.filter(({ kind }) => inventory[kind] > 0), [inventory]);
+  const [tab, setTab] = useState<MarketTab>("buy");
   const placementOffer = placementItem ? offers.find((offer) => offer.kind === placementItem) : undefined;
 
   return (
@@ -112,9 +97,6 @@ export default function StorePanel({
       )}
 
       <nav className="batmos-market__tabs" aria-label="أقسام السوق">
-        <button type="button" onClick={() => setTab("sell")} className={tab === "sell" ? "is-active" : ""} aria-pressed={tab === "sell"} data-testid="button-tab-sell">
-          <ArrowUpFromLine size={16} /> بيع المحصول
-        </button>
         <button type="button" onClick={() => setTab("buy")} className={tab === "buy" ? "is-active" : ""} aria-pressed={tab === "buy"} data-testid="button-tab-buy">
           <ArrowDownToLine size={16} /> حقول وأشجار
         </button>
@@ -124,52 +106,7 @@ export default function StorePanel({
       </nav>
 
       <main className="batmos-market__body" key={tab}>
-        {tab === "sell" ? (
-          <section aria-labelledby="market-sell-heading">
-            <div className="batmos-market__section-heading">
-              <div>
-                <p className="batmos-market__eyebrow">ما جمعته بيدك</p>
-                <h3 id="market-sell-heading">محتويات الحقيبة</h3>
-              </div>
-              <span className="batmos-market__stock-total" data-testid="value-inventory-count">{availableGoods.reduce((sum, good) => sum + inventory[good.kind], 0).toLocaleString("ar")} غرض</span>
-            </div>
-            {availableGoods.length === 0 ? (
-              <div className="batmos-market__empty" data-testid="status-empty-inventory">
-                <span><ShoppingBasket size={22} /></span>
-                <strong>الحقيبة خالية الآن</strong>
-                <p>اجمع بعض الموارد أو احصد محصولك، ثم عُد للمقايضة.</p>
-              </div>
-            ) : (
-              <div className="batmos-market__goods">
-                {availableGoods.map(({ kind, title, category }) => {
-                  const Icon = goodIcons[kind];
-                  const count = inventory[kind];
-                  const quantity = Math.min(count, quantities[kind]);
-                  return (
-                    <article className="batmos-market__good" key={kind} data-testid={`card-good-${kind}`}>
-                      <span className={`batmos-market__good-icon batmos-market__good-icon--${kind}`}><Icon size={19} /></span>
-                      <div className="batmos-market__good-info">
-                        <div className="batmos-market__good-title"><strong data-testid={`text-good-name-${kind}`}>{title}</strong><small>{category}</small></div>
-                        <span className="batmos-market__available" data-testid={`value-inventory-${kind}`}>لديك <b>{count.toLocaleString("ar")}</b></span>
-                      </div>
-                      <div className="batmos-market__sell-controls">
-                        <span className="batmos-market__unit-price" data-testid={`value-sell-price-${kind}`}>{sellPrices[kind].toLocaleString("ar")} <Coins size={12} /></span>
-                        <div className="batmos-market__quantity" aria-label={`كمية ${title} للبيع`}>
-                          <button type="button" aria-label={`تقليل كمية ${title}`} disabled={quantity <= 1} onClick={() => setQuantities((current) => ({ ...current, [kind]: Math.max(1, quantity - 1) }))} data-testid={`button-decrease-${kind}`}><Minus size={13} /></button>
-                          <span data-testid={`value-quantity-${kind}`}>{quantity.toLocaleString("ar")}</span>
-                          <button type="button" aria-label={`زيادة كمية ${title}`} disabled={quantity >= count} onClick={() => setQuantities((current) => ({ ...current, [kind]: Math.min(count, quantity + 1) }))} data-testid={`button-increase-${kind}`}><Plus size={13} /></button>
-                        </div>
-                        <button type="button" className="batmos-market__sell-button" onClick={() => onSell(kind, quantity)} data-testid={`button-sell-${kind}`}>بيع</button>
-                        {count > 1 && <button type="button" className="batmos-market__sell-all" onClick={() => onSell(kind, count)} data-testid={`button-sell-all-${kind}`}>الكل</button>}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-            {availableGoods.length > 0 && <p className="batmos-market__footnote" data-testid="text-market-selling-note">السعر المعروض لكل قطعة. اختر الكمية التي تريد مقايضتها.</p>}
-          </section>
-        ) : tab === "buy" ? (
+        {tab === "buy" ? (
           <section aria-labelledby="market-buy-heading">
             <div className="batmos-market__section-heading">
               <div>

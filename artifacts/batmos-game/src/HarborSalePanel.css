@@ -1,0 +1,92 @@
+.harbor-sale {
+  --sale-ink: #f3eddd;
+  --sale-muted: #a7a18d;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 28px));
+  max-height: min(760px, calc(100dvh - 32px));
+  overflow: hidden;
+  color: var(--sale-ink);
+  border: 1px solid rgba(222, 192, 126, 0.4);
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(42, 45, 34, 0.99), rgba(20, 28, 25, 0.99) 72%);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.62), inset 0 1px rgba(255, 246, 217, 0.1);
+  font-family: "Segoe UI", Tahoma, sans-serif;
+}
+
+.harbor-sale *,
+.harbor-sale *::before,
+.harbor-sale *::after { box-sizing: border-box; }
+
+.harbor-sale button { color: inherit; font: inherit; }
+.harbor-sale button:focus-visible { outline: 2px solid #e4cf91; outline-offset: 2px; }
+
+.harbor-sale__header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 74px;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(224, 205, 157, 0.13);
+  background: linear-gradient(100deg, rgba(151, 126, 69, 0.2), transparent 78%);
+}
+
+.harbor-sale__mark {
+  display: grid;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid rgba(221, 193, 133, 0.33);
+  border-radius: 13px;
+  background: rgba(183, 150, 74, 0.15);
+  font-size: 21px;
+}
+
+.harbor-sale__heading { flex: 1; min-width: 0; }
+.harbor-sale__heading small { display: block; margin-bottom: 3px; color: #c9b979; font-size: 10px; font-weight: 800; }
+.harbor-sale__heading h2 { margin: 0; color: #f3eddd; font-size: 19px; font-weight: 800; }
+.harbor-sale__wallet { display: flex; align-items: center; gap: 5px; color: #eed899; font-size: 13px; }
+.harbor-sale__close { display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 1px solid rgba(222, 208, 170, 0.16); border-radius: 9px; background: rgba(0, 0, 0, 0.24); cursor: pointer; }
+.harbor-sale__close:hover { background: rgba(255, 255, 255, 0.09); }
+
+.harbor-sale__body { overflow: auto; padding: 14px 16px; scrollbar-color: rgba(198, 171, 104, 0.4) transparent; scrollbar-width: thin; }
+.harbor-sale__intro { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; padding: 9px 11px; border: 1px solid rgba(219, 196, 143, 0.16); border-radius: 10px; background: rgba(0, 0, 0, 0.18); }
+.harbor-sale__intro > span { display: grid; flex: 0 0 28px; width: 28px; height: 28px; place-items: center; color: #d4c58c; border-radius: 8px; background: rgba(190, 159, 82, 0.14); }
+.harbor-sale__intro p { margin: 0; color: #c2bda9; font-size: 11px; line-height: 1.5; }
+.harbor-sale__contracts { display: flex; flex-direction: column; gap: 7px; }
+
+.harbor-sale__contract {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 70px;
+  padding: 8px 10px;
+  border: 1px solid rgba(224, 212, 176, 0.1);
+  border-radius: 10px;
+  background: linear-gradient(105deg, rgba(240, 231, 198, 0.035), rgba(9, 13, 9, 0.21));
+}
+.harbor-sale__contract.is-ready { border-color: rgba(179, 204, 127, 0.36); background: linear-gradient(105deg, rgba(103, 131, 65, 0.2), rgba(9, 13, 9, 0.21)); }
+.harbor-sale__good-icon { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; border: 1px solid rgba(211, 195, 147, 0.2); border-radius: 10px; background: rgba(176, 153, 91, 0.11); font-size: 22px; }
+.harbor-sale__contract-info { flex: 1; min-width: 0; }
+.harbor-sale__contract-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: #e9e1cd; font-size: 12px; }
+.harbor-sale__contract-title span { color: #d9c98f; font-size: 10px; white-space: nowrap; }
+.harbor-sale__progress { height: 5px; overflow: hidden; margin-top: 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.1); }
+.harbor-sale__progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #91ae65, #d8c678); transition: width 180ms ease; }
+.harbor-sale__contract-info small { display: block; margin-top: 4px; color: var(--sale-muted); font-size: 9px; }
+.harbor-sale__contract-action { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 6px; }
+.harbor-sale__reward { display: inline-flex; align-items: center; gap: 4px; color: #edda9c; font-size: 11px; }
+.harbor-sale__contract-action button { min-width: 56px; min-height: 29px; padding: 4px 9px; border: 1px solid rgba(177, 199, 130, 0.42); border-radius: 7px; background: linear-gradient(145deg, rgba(94, 126, 62, 0.7), rgba(65, 90, 47, 0.58)); color: #f0f1dd; font-size: 10px; font-weight: 800; cursor: pointer; }
+.harbor-sale__contract-action button:hover:not(:disabled) { filter: brightness(1.2); }
+.harbor-sale__contract-action button:disabled { border-color: rgba(202, 178, 145, 0.12); background: rgba(101, 87, 70, 0.17); color: #928b78; cursor: not-allowed; }
+.harbor-sale__footer { display: flex; align-items: center; justify-content: center; min-height: 34px; padding: 6px 10px; border-top: 1px solid rgba(224, 205, 157, 0.1); color: #98927f; font-size: 10px; text-align: center; }
+
+@media (max-width: 520px) {
+  .harbor-sale { width: min(100%, 440px); max-height: calc(100dvh - 18px); border-radius: 15px; }
+  .harbor-sale__header { min-height: 67px; padding: 10px 12px; }
+  .harbor-sale__mark { width: 37px; height: 37px; flex-basis: 37px; }
+  .harbor-sale__heading h2 { font-size: 17px; }
+  .harbor-sale__body { padding: 11px; }
+  .harbor-sale__contract { gap: 7px; padding: 7px; }
+  .harbor-sale__good-icon { width: 32px; height: 34px; flex-basis: 32px; font-size: 19px; }
+}

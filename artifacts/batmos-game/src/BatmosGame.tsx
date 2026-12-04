@@ -8,6 +8,8 @@ import StorePanel, {
   type MarketOffer,
 } from './StorePanel';
 import { BackpackPanel, StoragePanel } from './InventoryPanels';
+import HarborSalePanel from './HarborSalePanel';
+import { HARBOR_SALE_CONTRACTS } from './harbor-market';
 import {
   RESOURCE_GOODS,
   STORAGE_BUILD_COST,
@@ -18,6 +20,7 @@ import {
   getBackpackUpgradeCost,
   getStorageUpgradeCost,
   getStorageCapacity,
+  STORAGE_GOODS,
   type ResourceCounts,
   type StorageCollection,
   type StorageKind,
@@ -30,7 +33,9 @@ import {
   buildWorldInfrastructure,
   disposeWorldInfrastructure,
   getWorldSurfaceHeightAt,
+  HARBOR_SAFE_ZONE_RADIUS,
   isNearWorldRoad,
+  isInsideHarborSafeZone,
   type WorldInfrastructureLayout,
 } from './worldInfrastructure';
 import {
@@ -67,17 +72,7 @@ const FARMING_STORAGE_KEY = 'batmos-farming-v1';
 const STARTING_COINS = 120;
 const FARM_HARVEST_RANGE = 5.5;
 const STORAGE_INTERACTION_RANGE = 6.2;
-const SELL_PRICES: Record<MarketGood, number> = {
-  wood: 3,
-  stone: 2,
-  meat: 8,
-  wheat: 6,
-  corn: 7,
-  onion: 7,
-  apple: 8,
-  orange: 9,
-  lemon: 8,
-};
+const HARBOR_SALE_INTERACTION_RANGE = 6.2;
 
 const MARKET_OFFERS: MarketOffer[] = [
   { kind: 'wheat', title: 'حقل قمح', category: 'field', price: 30, productionSeconds: 25, yieldGood: 'wheat' },
@@ -162,8 +157,19 @@ interface FoodNode {
 type CollectibleAction =
   | { kind: 'food'; foodId: number }
   | { kind: 'farm'; farmId: number }
-  | { kind: 'storage'; storageKind: StorageKind };
+  | { kind: 'storage'; storageKind: StorageKind }
+  | { kind: 'market' };
 type CollectButtonTarget = { x: number; y: number; action: CollectibleAction; label: string };
+
+function sameCollectibleAction(left: CollectibleAction, right: CollectibleAction): boolean {
+  if (left.kind !== right.kind) return false;
+  switch (left.kind) {
+    case 'food': return right.kind === 'food' && left.foodId === right.foodId;
+    case 'farm': return right.kind === 'farm' && left.farmId === right.farmId;
+    case 'storage': return right.kind === 'storage' && left.storageKind === right.storageKind;
+    case 'market': return right.kind === 'market';
+  }
+}
 interface QuestStep {
   id: string; textAr: string; target: number; progress: number; done: boolean;
 }
@@ -290,11 +296,21 @@ function normalizeDoorTarget(
   return preferredTarget ?? candidates[0];
 }
 
+function isWithinSafeBuildFootprint(
+  center: WorldMapPoint,
+  x: number,
+  z: number,
+  footprintRadius = 0,
+): boolean {
+  return Math.hypot(x - center.x, z - center.z) < HARBOR_SAFE_ZONE_RADIUS + footprintRadius;
+}
+
 function getDoorPlacementIssue(
   target: BuildingTarget,
   yaw: number,
   blocks: BuildingBlock[],
   doors: WoodenDoor[],
+  safeZoneCenter: WorldMapPoint,
   wood: number,
 ): string | null {
   const widthRunsAlongX = Math.abs(Math.round(Math.cos(yaw))) === 1;
@@ -308,6 +324,9 @@ function getDoorPlacementIssue(
     Math.abs(target.z) + halfDoorZ > CFG.MAP_SIZE / 2 - 5
   ) {
     return 'اختر مكاناً داخل حدود العالم';
+  }
+  if (isWithinSafeBuildFootprint(safeZoneCenter, target.x, target.z, Math.hypot(halfDoorX, halfDoorZ))) {
+    return 'لا يمكن البناء داخل المنطقة الآمنة للميناء';
   }
   if (terrainH(target.x, target.z) < CFG.WATER_LEVEL + 0.5) return 'اختر أرضاً جافة لوضع الباب';
   if (wood < WOODEN_DOOR_COST) return `تحتاج ${WOODEN_DOOR_COST} قطع خشب للباب`;
@@ -478,6 +497,7 @@ function getBuildingPlacementIssue(
   doors: WoodenDoor[],
   harvestables: Harvestable[],
   playerPos: THREE.Vector3,
+  safeZoneCenter: WorldMapPoint,
   wood: number,
   stone: number,
 ): string | null {
@@ -487,6 +507,9 @@ function getBuildingPlacementIssue(
   const sizeX = material === 'wood' ? ROOF_SIZE : 1;
   const sizeZ = material === 'wood' ? ROOF_SIZE : 1;
   const sizeY = material === 'wood' ? ROOF_THICKNESS : 1;
+  if (isWithinSafeBuildFootprint(safeZoneCenter, target.x, target.z, Math.hypot(sizeX / 2, sizeZ / 2))) {
+    return 'لا يمكن البناء داخل المنطقة الآمنة للميناء';
+  }
   for (const xOffset of [-sizeX / 2 + 0.05, sizeX / 2 - 0.05]) {
     for (const zOffset of [-sizeZ / 2 + 0.05, sizeZ / 2 - 0.05]) {
       const sampleX = target.x + xOffset, sampleZ = target.z + zOffset;
@@ -567,8 +590,12 @@ function getFarmPlacementIssue(
   farms: FarmPlot[],
   blocks: BuildingBlock[],
   harvestables: Harvestable[],
+  safeZoneCenter: WorldMapPoint,
 ): string | null {
   const footprint = kind === 'apple' || kind === 'orange' || kind === 'lemon' ? 1.45 : 1.5;
+  if (isWithinSafeBuildFootprint(safeZoneCenter, target.x, target.z, footprint)) {
+    return 'لا يمكن البناء داخل المنطقة الآمنة للميناء';
+  }
   if (
     Math.abs(target.x) > CFG.MAP_SIZE / 2 - footprint - 2 ||
     Math.abs(target.z) > CFG.MAP_SIZE / 2 - footprint - 2
@@ -1150,7 +1177,10 @@ export default function BatmosGame() {
   const [collectTarget, setCollectTarget] = useState<CollectButtonTarget | null>(null);
   const [showQuests, setShowQuests]   = useState(false);
   const [showStore, setShowStore] = useState(false);
+  const [showHarborSale, setShowHarborSale] = useState(false);
   const [showBackpack, setShowBackpack] = useState(false);
+  const [isInHarborSafeZone, setIsInHarborSafeZone] = useState(false);
+  const harborSafeZoneRef = useRef(false);
   const [activeStorage, setActiveStorage] = useState<StorageKind | null>(null);
   const [placementItem, setPlacementItem] = useState<FarmKind | null>(null);
   const [buildMode, setBuildMode] = useState(false);
@@ -1277,6 +1307,7 @@ export default function BatmosGame() {
     setActiveStorage(null);
     setShowBackpack(false);
     setShowStore(false);
+    setShowHarborSale(false);
     const t = threeRef.current;
     if (t) {
       t.keys = {};
@@ -1290,6 +1321,7 @@ export default function BatmosGame() {
     setActiveStorage(null);
     setShowBackpack(true);
     setShowStore(false);
+    setShowHarborSale(false);
     setShowQuests(false);
     const t = threeRef.current;
     if (t) {
@@ -1308,12 +1340,37 @@ export default function BatmosGame() {
     setActiveStorage(kind);
     setShowBackpack(false);
     setShowStore(false);
+    setShowHarborSale(false);
     setShowQuests(false);
     const t = threeRef.current;
     if (t) {
       t.keys = {};
       t.mouseButtonHeld = false;
     }
+    touchMoveRef.current = { x: 0, y: 0 };
+    joystickCenterRef.current = null;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
+  const openHarborSalePanel = useCallback(() => {
+    const t = threeRef.current;
+    const st = stateRef.current;
+    if (!t || st.phase !== 'playing') return;
+    if (t.playerPos.distanceTo(new THREE.Vector3(t.infrastructure.saleKiosk.x, t.playerPos.y, t.infrastructure.saleKiosk.z)) > HARBOR_SALE_INTERACTION_RANGE) {
+      st.resourceNotice = 'اقترب من كشك البيع في الميناء أولاً';
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
+    inventoryOverlayOpenRef.current = true;
+    activeStorageRef.current = null;
+    setActiveStorage(null);
+    setShowBackpack(false);
+    setShowStore(false);
+    setShowHarborSale(true);
+    setShowQuests(false);
+    t.keys = {};
+    t.mouseButtonHeld = false;
     touchMoveRef.current = { x: 0, y: 0 };
     joystickCenterRef.current = null;
     if (document.pointerLockElement) document.exitPointerLock();
@@ -1361,6 +1418,9 @@ export default function BatmosGame() {
     activeStorageRef.current = null;
     setShowStore(false);
     setShowBackpack(false);
+    setShowHarborSale(false);
+    setIsInHarborSafeZone(false);
+    harborSafeZoneRef.current = false;
     setActiveStorage(null);
     worldMapOpenRef.current = false;
     setShowWorldMap(false);
@@ -1442,7 +1502,7 @@ export default function BatmosGame() {
     scene.add(infrastructure.group);
     const clearPaths = [...infrastructure.roads, ...infrastructure.piers];
     const nearHarbor = (x: number, z: number) =>
-      Math.hypot(x - infrastructure.harbor.x, z - infrastructure.harbor.z) < 12;
+      isWithinSafeBuildFootprint(infrastructure.saleKiosk, x, z);
 
     // ── TREES ────────────────────────────────────────
     const harvestables: Harvestable[] = [];
@@ -1506,7 +1566,7 @@ export default function BatmosGame() {
       for (const [offsetX, offsetZ] of offsets) {
         const x = Math.round(saved.x + offsetX), z = Math.round(saved.z + offsetZ);
         const candidate = { x, y: terrainH(x, z), z };
-        if (!getFarmPlacementIssue(saved.kind, candidate, farmPlots, buildingBlocks, harvestables)) {
+        if (!getFarmPlacementIssue(saved.kind, candidate, farmPlots, buildingBlocks, harvestables, infrastructure.saleKiosk)) {
           restoreTarget = candidate;
           break;
         }
@@ -1536,7 +1596,7 @@ export default function BatmosGame() {
       let x = saved.x;
       let z = saved.z;
       const offsets: Array<[number, number]> = [[0, 0]];
-      for (let radius = 2; radius <= 24; radius += 2) {
+      for (let radius = 2; radius <= 36; radius += 2) {
         for (let step = 0; step < 12; step++) {
           const angle = (step / 12) * Math.PI * 2;
           offsets.push([Math.round(Math.cos(angle) * radius), Math.round(Math.sin(angle) * radius)]);
@@ -1547,6 +1607,7 @@ export default function BatmosGame() {
         const candidateZ = Math.round(saved.z + offsetZ);
         return terrainH(candidateX, candidateZ) > CFG.WATER_LEVEL + 0.55
           && !isNearWorldRoad(clearPaths, candidateX, candidateZ, 4.5)
+          && !isInsideHarborSafeZone(infrastructure, candidateX, candidateZ)
           && !isBlockedByHarvestable(candidateX, candidateZ, harvestables)
           && !farmPlots.some(plot => Math.hypot(plot.pos.x - candidateX, plot.pos.z - candidateZ) < 4.5)
           && !storageBuildings.some(building => Math.hypot(building.pos.x - candidateX, building.pos.z - candidateZ) < 7);
@@ -2025,6 +2086,7 @@ export default function BatmosGame() {
             ? 'اترك مساحة حول مباني التخزين'
             : getFarmPlacementIssue(
               placementItemRef.current, target, t.farmPlots, t.buildingBlocks, t.harvestables,
+              t.infrastructure.saleKiosk,
             );
           t.farmPreview.traverse(child => {
             if (!(child instanceof THREE.Mesh)) return;
@@ -2063,11 +2125,11 @@ export default function BatmosGame() {
               ? 'اترك مساحة حول مباني التخزين'
               : isDoor
                 ? getDoorPlacementIssue(
-                  t.buildTarget, doorYaw, t.buildingBlocks, t.doors, st.wood,
+                  t.buildTarget, doorYaw, t.buildingBlocks, t.doors, t.infrastructure.saleKiosk, st.wood,
                 )
                 : getBuildingPlacementIssue(
                   t.buildTarget, material, t.buildingBlocks, t.doors, t.harvestables,
-                  t.playerPos, st.wood, st.stone,
+                  t.playerPos, t.infrastructure.saleKiosk, st.wood, st.stone,
                 );
             const isRoof = material === 'wood';
             t.buildingPreview.scale.set(
@@ -2231,6 +2293,18 @@ export default function BatmosGame() {
           collectAction = { kind: 'storage', storageKind: storage.kind };
         }
       }
+      const saleKioskDistance = Math.hypot(
+        t.playerPos.x - t.infrastructure.saleKiosk.x,
+        t.playerPos.z - t.infrastructure.saleKiosk.z,
+      );
+      if (saleKioskDistance < HARBOR_SALE_INTERACTION_RANGE) {
+        collectWorldPos = new THREE.Vector3(
+          t.infrastructure.saleKiosk.x,
+          terrainH(t.infrastructure.saleKiosk.x, t.infrastructure.saleKiosk.z) + 3.25,
+          t.infrastructure.saleKiosk.z,
+        );
+        collectAction = { kind: 'market' };
+      }
 
       if (collectWorldPos && collectAction) {
         const projected = collectWorldPos.project(t.camera);
@@ -2242,15 +2316,14 @@ export default function BatmosGame() {
             x: ((projected.x + 1) / 2) * window.innerWidth,
             y: ((1 - projected.y) / 2) * window.innerHeight,
             action: collectAction,
-            label: collectAction.kind === 'farm' ? 'حصاد' : collectAction.kind === 'storage' ? 'فتح المخزن' : 'تحصيل',
+            label: collectAction.kind === 'market'
+              ? 'بيع'
+              : collectAction.kind === 'farm'
+                ? 'حصاد'
+                : collectAction.kind === 'storage' ? 'فتح المخزن' : 'تحصيل',
           };
           setCollectTarget(previous => previous
-            && previous.action.kind === nextTarget.action.kind
-            && (previous.action.kind === 'food'
-              ? nextTarget.action.kind === 'food' && previous.action.foodId === nextTarget.action.foodId
-              : previous.action.kind === 'farm'
-                ? nextTarget.action.kind === 'farm' && previous.action.farmId === nextTarget.action.farmId
-                : nextTarget.action.kind === 'storage' && previous.action.storageKind === nextTarget.action.storageKind)
+            && sameCollectibleAction(previous.action, nextTarget.action)
             && Math.abs(previous.x - nextTarget.x) < 1.5
             && Math.abs(previous.y - nextTarget.y) < 1.5
             ? previous
@@ -2280,6 +2353,9 @@ export default function BatmosGame() {
           : next;
       });
       let hint = nearbyDoor ? (nearbyDoor.isOpen ? 'إغلاق الباب' : 'فتح الباب') : '';
+      if (!hint && saleKioskDistance < HARBOR_SALE_INTERACTION_RANGE) {
+        hint = 'اضغط F أو زر البيع لعرض عقود الميناء';
+      }
       if (!hint && t.mateBot && t.mateBot.alive && st.allQuestsDone) {
         if (t.playerPos.distanceTo(t.mateBot.pos) < CFG.MATE_INTERACT_DIST+1) hint='اضغط F للتفاعل 💚';
       } else if (!hint && t.mateBot && t.mateBot.alive && !st.allQuestsDone) {
@@ -2348,6 +2424,18 @@ export default function BatmosGame() {
         }
       }
 
+      const playerInHarborSafeZone = isInsideHarborSafeZone(
+        t.infrastructure, t.playerPos.x, t.playerPos.z,
+      );
+      if (playerInHarborSafeZone !== harborSafeZoneRef.current) {
+        harborSafeZoneRef.current = playerInHarborSafeZone;
+        setIsInHarborSafeZone(playerInHarborSafeZone);
+        st.resourceNotice = playerInHarborSafeZone
+          ? 'دخلت المنطقة الآمنة للميناء؛ البناء والقتال متوقفان هنا'
+          : 'غادرت المنطقة الآمنة للميناء';
+        st.resourceNoticeTimer = 2.8;
+      }
+
       // ── BOT UPDATE ──────────────────────────────
       for (const bot of t.bots) {
         if (!bot.alive) {
@@ -2377,11 +2465,20 @@ export default function BatmosGame() {
         if (bot.stunTimer>0) bot.stunTimer=Math.max(0,bot.stunTimer-dt);
         const distToPlayer = bot.pos.distanceTo(t.playerPos);
         if (bot.role==='predator') {
-          if (bot.state!=='attack' && distToPlayer<CFG.PREDATOR_SIGHT) bot.state=distToPlayer<CFG.PREDATOR_ATTACK_RANGE?'attack':'chase';
-          else if (bot.state==='chase' && distToPlayer>CFG.PREDATOR_SIGHT*1.3) { bot.state='wander'; bot.stateTimer=3; }
-          else if (bot.state==='attack' && distToPlayer>CFG.PREDATOR_ATTACK_RANGE*1.5) bot.state='chase';
+          const predatorInSafeZone = isInsideHarborSafeZone(t.infrastructure, bot.pos.x, bot.pos.z);
+          if (playerInHarborSafeZone || predatorInSafeZone) {
+            if (bot.state === 'attack' || bot.state === 'chase') {
+              bot.state = 'wander';
+              bot.stateTimer = 0;
+              bot.attackTimer = CFG.PREDATOR_ATK_RATE;
+            }
+          } else {
+            if (bot.state!=='attack' && distToPlayer<CFG.PREDATOR_SIGHT) bot.state=distToPlayer<CFG.PREDATOR_ATTACK_RANGE?'attack':'chase';
+            else if (bot.state==='chase' && distToPlayer>CFG.PREDATOR_SIGHT*1.3) { bot.state='wander'; bot.stateTimer=3; }
+            else if (bot.state==='attack' && distToPlayer>CFG.PREDATOR_ATTACK_RANGE*1.5) bot.state='chase';
+          }
           if (bot.stateTimer<=0 && bot.state==='wander') { bot.targetPos.set(bot.pos.x+(Math.random()-0.5)*40,0,bot.pos.z+(Math.random()-0.5)*40); bot.stateTimer=3+Math.random()*3; }
-          if (bot.state==='attack' && bot.attackTimer<=0) { st.power=Math.max(0,st.power-CFG.PREDATOR_ATK_DMG); st.attackFlash=0.25; bot.attackTimer=CFG.PREDATOR_ATK_RATE; }
+          if (!playerInHarborSafeZone && !predatorInSafeZone && bot.state==='attack' && bot.attackTimer<=0) { st.power=Math.max(0,st.power-CFG.PREDATOR_ATK_DMG); st.attackFlash=0.25; bot.attackTimer=CFG.PREDATOR_ATK_RATE; }
         } else if (bot.role==='prey') {
           if (distToPlayer<CFG.PREY_FLEE_DIST) { bot.state='flee'; const awayDir=bot.pos.clone().sub(t.playerPos).normalize(); bot.targetPos.copy(bot.pos).addScaledVector(awayDir,30); }
           else if (bot.stateTimer<=0) { bot.state='wander'; bot.targetPos.set(bot.pos.x+(Math.random()-0.5)*30,0,bot.pos.z+(Math.random()-0.5)*30); bot.stateTimer=2+Math.random()*3; }
@@ -2486,6 +2583,17 @@ export default function BatmosGame() {
         return;
       }
     }
+    if (target?.kind === 'market') {
+      openHarborSalePanel();
+      return;
+    }
+    if (!target && Math.hypot(
+      t.playerPos.x - t.infrastructure.saleKiosk.x,
+      t.playerPos.z - t.infrastructure.saleKiosk.z,
+    ) < HARBOR_SALE_INTERACTION_RANGE) {
+      openHarborSalePanel();
+      return;
+    }
     const storageTarget = target?.kind === 'storage'
       ? t.storages.find(storage => storage.kind === target.storageKind)
       : target ? undefined : t.storages
@@ -2570,7 +2678,7 @@ export default function BatmosGame() {
     if (t.mateBot&&t.mateBot.alive&&st.allQuestsDone) {
       if (t.playerPos.distanceTo(t.mateBot.pos)<CFG.MATE_INTERACT_DIST+1) { st.phase='mated'; setUi({...st}); }
     }
-  }, [openDoorDialog, openStoragePanel]);
+  }, [openDoorDialog, openHarborSalePanel, openStoragePanel]);
 
   const handleEatMeat = useCallback(() => {
     const st = stateRef.current;
@@ -2614,6 +2722,12 @@ export default function BatmosGame() {
     const st = stateRef.current;
     const offer = MARKET_OFFERS.find(item => item.kind === kind);
     if (!t || !offer || st.phase !== 'playing') return;
+    if (isInsideHarborSafeZone(t.infrastructure, t.playerPos.x, t.playerPos.z)) {
+      st.resourceNotice = 'لا يمكن بدء البناء داخل المنطقة الآمنة للميناء';
+      st.resourceNoticeTimer = 2.5;
+      setUi({ ...st });
+      return;
+    }
     if (st.coins < offer.price) {
       st.resourceNotice = `تحتاج ${offer.price} قطعة نقدية لشراء ${offer.title}`;
       st.resourceNoticeTimer = 2.5;
@@ -2646,6 +2760,7 @@ export default function BatmosGame() {
     inventoryOverlayOpenRef.current = false;
     activeStorageRef.current = null;
     setShowStore(false);
+    setShowHarborSale(false);
     setShowQuests(false);
     st.resourceNotice = `اختر أرضاً جافة لوضع ${offer.title}؛ تُخصم العملات عند التثبيت`;
     st.resourceNoticeTimer = 3;
@@ -2674,7 +2789,9 @@ export default function BatmosGame() {
     );
     const issue = overlapsStorage
       ? 'اترك مساحة حول مباني التخزين'
-      : getFarmPlacementIssue(kind, target, t.farmPlots, t.buildingBlocks, t.harvestables);
+      : getFarmPlacementIssue(
+        kind, target, t.farmPlots, t.buildingBlocks, t.harvestables, t.infrastructure.saleKiosk,
+      );
     if (issue) {
       st.resourceNotice = issue;
       st.resourceNoticeTimer = 2.4;
@@ -2724,6 +2841,12 @@ export default function BatmosGame() {
     const t = threeRef.current;
     const st = stateRef.current;
     if (!t || st.phase !== 'playing') return;
+    if (isInsideHarborSafeZone(t.infrastructure, t.playerPos.x, t.playerPos.z)) {
+      st.resourceNotice = 'لا يمكن البناء داخل المنطقة الآمنة للميناء';
+      st.resourceNoticeTimer = 2.5;
+      setUi({ ...st });
+      return;
+    }
     if (st.storages[kind].level > 0) {
       st.resourceNotice = 'هذا المخزن مبني بالفعل؛ اقترب منه لفتحه';
       st.resourceNoticeTimer = 2.4;
@@ -2750,6 +2873,7 @@ export default function BatmosGame() {
           terrainH(x, z) <= CFG.WATER_LEVEL + 0.55 ||
           isNearWorldRoad(paths, x, z, 4.6) ||
           Math.hypot(x - t.infrastructure.harbor.x, z - t.infrastructure.harbor.z) < 13 ||
+          isWithinSafeBuildFootprint(t.infrastructure.saleKiosk, x, z, 2.5) ||
           isBlockedByHarvestable(x, z, t.harvestables) ||
           t.farmPlots.some(plot => Math.hypot(plot.pos.x - x, plot.pos.z - z) < 4.8) ||
           t.storages.some(storage => Math.hypot(storage.pos.x - x, storage.pos.z - z) < 7.2) ||
@@ -2846,6 +2970,14 @@ export default function BatmosGame() {
     const st = stateRef.current;
     const storage = st.storages[kind];
     if (st.phase !== 'playing' || storage.level < 1) return;
+    if (direction === 'deposit' && !STORAGE_GOODS[kind].includes(good)) {
+      st.resourceNotice = kind === 'materials'
+        ? 'مخزن المواد يقبل الخشب والحجر فقط'
+        : 'مخزن المحاصيل لا يقبل المواد؛ انقل المحاصيل والثمار فقط';
+      st.resourceNoticeTimer = 2.6;
+      setUi({ ...st });
+      return;
+    }
     const amount = Math.max(0, Math.floor(requestedAmount));
     const bagUsed = countResources(st);
     const storageUsed = countResources(storage.inventory);
@@ -2883,15 +3015,42 @@ export default function BatmosGame() {
     setUi({ ...st });
   }, []);
 
-  const handleSellGood = useCallback((good: MarketGood, quantity: number) => {
+  const handleDiscardInventoryGood = useCallback((good: MarketGood, requestedAmount: number) => {
     const st = stateRef.current;
     if (st.phase !== 'playing') return;
-    const amount = Math.max(0, Math.min(st[good], Math.floor(quantity)));
-    if (!amount) return;
-    const earnings = amount * SELL_PRICES[good];
+    const amount = Math.min(st[good], Math.max(0, Math.floor(requestedAmount)));
+    if (amount < 1) return;
     st[good] -= amount;
-    st.coins += earnings;
-    st.resourceNotice = `بعت ${amount} من ${GOOD_NAMES[good]} مقابل ${earnings} قطعة نقدية`;
+    st.resourceNotice = `تخلصت من ${amount} من ${GOOD_NAMES[good]}`;
+    st.resourceNoticeTimer = 2.1;
+    saveEconomy(st, threeRef.current?.farmPlots ?? []);
+    setUi({ ...st });
+  }, []);
+
+  const handleCompleteHarborSale = useCallback((good: MarketGood) => {
+    const t = threeRef.current;
+    const st = stateRef.current;
+    const contract = HARBOR_SALE_CONTRACTS.find(item => item.good === good);
+    if (!t || st.phase !== 'playing' || !contract) return;
+    const distance = Math.hypot(
+      t.playerPos.x - t.infrastructure.saleKiosk.x,
+      t.playerPos.z - t.infrastructure.saleKiosk.z,
+    );
+    if (distance >= HARBOR_SALE_INTERACTION_RANGE) {
+      st.resourceNotice = 'اقترب من كشك البيع في الميناء لإتمام العقد';
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
+    if (st[good] < contract.quantity) {
+      st.resourceNotice = `تحتاج ${contract.quantity} من ${GOOD_NAMES[good]} لإتمام الدفعة`;
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
+    st[good] -= contract.quantity;
+    st.coins += contract.reward;
+    st.resourceNotice = `سُلّمت ${contract.quantity} من ${GOOD_NAMES[good]} مقابل ${contract.reward} عملة`;
     st.resourceNoticeTimer = 2.5;
     saveEconomy(st, threeRef.current?.farmPlots ?? []);
     setUi({ ...st });
@@ -2941,6 +3100,15 @@ export default function BatmosGame() {
 
     const hitRangeSq = 5.5*5.5;
     if (targetAnimal && nearestAnimalDistance < nearestHarvestDistance && nearestAnimalDistance <= hitRangeSq) {
+      if (
+        isInsideHarborSafeZone(t.infrastructure, t.playerPos.x, t.playerPos.z) ||
+        isInsideHarborSafeZone(t.infrastructure, targetAnimal.pos.x, targetAnimal.pos.z)
+      ) {
+        st.resourceNotice = 'لا يمكن القتال داخل المنطقة الآمنة للميناء';
+        st.resourceNoticeTimer = 2.3;
+        setUi({ ...st });
+        return;
+      }
       const axeDamage = targetAnimal.role === 'predator' ? 26 : 34;
       targetAnimal.hp = Math.max(0, targetAnimal.hp - axeDamage);
       targetAnimal.hitTimer = 0.38;
@@ -2999,6 +3167,16 @@ export default function BatmosGame() {
 
   const toggleBuildMode = useCallback((force?: boolean) => {
     const next = typeof force === 'boolean' ? force : !buildModeRef.current;
+    const currentWorld = threeRef.current;
+    if (next && currentWorld && isInsideHarborSafeZone(
+      currentWorld.infrastructure, currentWorld.playerPos.x, currentWorld.playerPos.z,
+    )) {
+      const st = stateRef.current;
+      st.resourceNotice = 'البناء ممنوع داخل المنطقة الآمنة للميناء';
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
     buildModeRef.current = next;
     setBuildMode(next);
     if (!next) {
@@ -3051,7 +3229,7 @@ export default function BatmosGame() {
     );
     const issue = overlapsStorage
       ? 'اترك مساحة حول مباني التخزين'
-      : getDoorPlacementIssue(target, yaw, t.buildingBlocks, t.doors, st.wood);
+      : getDoorPlacementIssue(target, yaw, t.buildingBlocks, t.doors, t.infrastructure.saleKiosk, st.wood);
     if (issue) {
       st.resourceNotice = issue;
       st.resourceNoticeTimer = 2.4;
@@ -3083,7 +3261,7 @@ export default function BatmosGame() {
       );
       const issue = overlapsStorage
         ? 'اترك مساحة حول مباني التخزين'
-        : getDoorPlacementIssue(target, dialog.yaw, t.buildingBlocks, t.doors, st.wood);
+        : getDoorPlacementIssue(target, dialog.yaw, t.buildingBlocks, t.doors, t.infrastructure.saleKiosk, st.wood);
       if (issue) {
         setDoorError(issue);
         return;
@@ -3146,7 +3324,8 @@ export default function BatmosGame() {
     const issue = overlapsStorage
       ? 'اترك مساحة حول مباني التخزين'
       : getBuildingPlacementIssue(
-        target, material, t.buildingBlocks, t.doors, t.harvestables, t.playerPos, st.wood, st.stone,
+        target, material, t.buildingBlocks, t.doors, t.harvestables,
+        t.playerPos, t.infrastructure.saleKiosk, st.wood, st.stone,
       );
     if (issue) {
       st.resourceNotice = issue;
@@ -3463,6 +3642,15 @@ export default function BatmosGame() {
   const aDef  = ANIMALS[ui.animal] || ANIMALS.human;
   const questsDoneCount = ui.quests.filter(q=>q.done).length;
   const worldInfrastructure = threeRef.current?.infrastructure;
+  const collectTargetTestId = collectTarget
+    ? collectTarget.action.kind === 'market'
+      ? 'button-open-harbor-sale'
+      : collectTarget.action.kind === 'farm'
+        ? `button-harvest-${collectTarget.action.farmId}`
+        : collectTarget.action.kind === 'storage'
+          ? `button-open-storage-${collectTarget.action.storageKind}`
+          : `button-collect-${collectTarget.action.foodId}`
+    : undefined;
 
   return (
     <div id="batmos-root">
@@ -3515,6 +3703,11 @@ export default function BatmosGame() {
             </div>
 
             {ui.resourceNoticeTimer > 0 && <div className="resource-notice hud-panel">{ui.resourceNotice}</div>}
+            {isInHarborSafeZone && (
+              <div className="harbor-safe-banner" role="status" data-testid="status-harbor-safe-zone">
+                منطقة آمنة · لا بناء ولا قتال
+              </div>
+            )}
 
             {/* Interaction prompt */}
             {interaction && !doorAction && <div className="interact-prompt">{interaction}</div>}
@@ -3545,14 +3738,15 @@ export default function BatmosGame() {
           {collectTarget && (
             <button
               type="button"
-              className="collect-button"
+              className={`collect-button${collectTarget.action.kind === 'market' ? ' collect-button--market' : ''}`}
               style={{ left: collectTarget.x, top: collectTarget.y }}
               onPointerDown={event => {
                 event.preventDefault();
                 event.stopPropagation();
                 handleInteract(collectTarget.action);
               }}
-              data-testid={`button-${collectTarget.action.kind === 'farm' ? 'harvest' : collectTarget.action.kind === 'storage' ? 'open-storage' : 'collect'}-${collectTarget.action.kind === 'farm' ? collectTarget.action.farmId : collectTarget.action.kind === 'food' ? collectTarget.action.foodId : collectTarget.action.storageKind}`}
+              aria-label={collectTarget.action.kind === 'market' ? 'بيع المحاصيل والمواد في كشك الميناء' : collectTarget.label}
+              data-testid={collectTargetTestId}
             >
               {collectTarget.label}
             </button>
@@ -3621,6 +3815,7 @@ export default function BatmosGame() {
                   setActiveStorage(null);
                   setShowBackpack(false);
                   setShowStore(true);
+                  setShowHarborSale(false);
                   setShowQuests(false);
                   const t = threeRef.current;
                   if (t) { t.keys = {}; t.mouseButtonHeld = false; }
@@ -3653,12 +3848,10 @@ export default function BatmosGame() {
             <div className="market-overlay">
               <StorePanel
                 inventory={ui}
-                sellPrices={SELL_PRICES}
                 offers={MARKET_OFFERS}
                 storageLevels={{ materials: ui.storages.materials.level, produce: ui.storages.produce.level }}
                 placementItem={placementItem}
                 onClose={closeInventoryPanels}
-                onSell={handleSellGood}
                 onBuy={beginFarmPurchase}
                 onBuildStorage={handleBuildStorage}
                 onCancelPlacement={cancelFarmPlacement}
@@ -3672,7 +3865,18 @@ export default function BatmosGame() {
                 inventory={ui}
                 level={ui.backpackLevel}
                 upgradeCost={getBackpackUpgradeCost(ui.backpackLevel)}
+                onDiscard={handleDiscardInventoryGood}
                 onUpgrade={handleUpgradeBackpack}
+                onClose={closeInventoryPanels}
+              />
+            </div>
+          )}
+
+          {showHarborSale && (
+            <div className="market-overlay">
+              <HarborSalePanel
+                inventory={ui}
+                onComplete={handleCompleteHarborSale}
                 onClose={closeInventoryPanels}
               />
             </div>

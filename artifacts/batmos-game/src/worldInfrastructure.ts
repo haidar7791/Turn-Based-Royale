@@ -17,7 +17,18 @@ export interface WorldInfrastructureLayout {
   bridges: WorldMapPath[];
   piers: WorldMapPath[];
   harbor: WorldMapPoint;
+  saleKiosk: WorldMapPoint;
   walkableSurfaces: WorldWalkableSurface[];
+}
+
+export const HARBOR_SAFE_ZONE_RADIUS = 25;
+
+export function isInsideHarborSafeZone(
+  layout: Pick<WorldInfrastructureLayout, 'saleKiosk'>,
+  x: number,
+  z: number,
+): boolean {
+  return Math.hypot(x - layout.saleKiosk.x, z - layout.saleKiosk.z) < HARBOR_SAFE_ZONE_RADIUS;
 }
 
 interface TerrainSample extends WorldMapPoint {
@@ -295,6 +306,10 @@ export function buildWorldInfrastructure(
   const shedMaterial = new THREE.MeshStandardMaterial({ color: 0x715132, roughness: 0.9 });
   const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x4a382b, roughness: 0.88 });
   const signMaterial = new THREE.MeshStandardMaterial({ color: 0x4886a4, roughness: 0.72 });
+  const marketWoodMaterial = new THREE.MeshStandardMaterial({ color: 0x795333, roughness: 0.9 });
+  const marketTrimMaterial = new THREE.MeshStandardMaterial({ color: 0xc49a58, roughness: 0.86 });
+  const marketAwningMaterial = new THREE.MeshStandardMaterial({ color: 0x63834a, roughness: 0.82 });
+  const marketAwningAccent = new THREE.MeshStandardMaterial({ color: 0xd9c176, roughness: 0.82 });
 
   const halfSize = worldSize / 2;
   const roadEnd = halfSize - 28;
@@ -462,13 +477,64 @@ export function buildWorldInfrastructure(
   group.add(roof);
   addBox(group, [1.35, 0.8, 0.12], [shedX, shedGroundY + 2.1, shedZ - 2.06], signMaterial);
 
+  const saleKiosk = { x: shedX - 4.8, z: shedZ + 3.6 };
+  const kioskGroundY = terrainHeight(saleKiosk.x, saleKiosk.z);
+  const kiosk = new THREE.Group();
+  kiosk.name = 'harbor-sale-kiosk';
+  addBox(kiosk, [2.8, 1.05, 1.45], [0, kioskGroundY + 0.58, 0], marketWoodMaterial);
+  addBox(kiosk, [2.95, 0.14, 1.6], [0, kioskGroundY + 1.13, 0], marketTrimMaterial);
+  addBox(kiosk, [3.5, 0.18, 2.1], [0, kioskGroundY + 2.2, 0], marketAwningMaterial);
+  addBox(kiosk, [3.5, 0.18, 0.54], [0, kioskGroundY + 2.2, -0.78], marketAwningAccent);
+  addBox(kiosk, [3.5, 0.18, 0.54], [0, kioskGroundY + 2.2, 0.78], marketAwningAccent);
+  for (const side of [-1, 1]) {
+    addBox(kiosk, [0.12, 1.5, 0.12], [side * 1.5, kioskGroundY + 1.35, -0.84], marketTrimMaterial);
+    addBox(kiosk, [0.12, 1.5, 0.12], [side * 1.5, kioskGroundY + 1.35, 0.84], marketTrimMaterial);
+  }
+  const marketSignCanvas = document.createElement('canvas');
+  marketSignCanvas.width = 512;
+  marketSignCanvas.height = 150;
+  const marketSignContext = marketSignCanvas.getContext('2d');
+  if (marketSignContext) {
+    marketSignContext.fillStyle = '#405b36';
+    marketSignContext.fillRect(0, 0, marketSignCanvas.width, marketSignCanvas.height);
+    marketSignContext.strokeStyle = '#e3ca88';
+    marketSignContext.lineWidth = 9;
+    marketSignContext.strokeRect(7, 7, marketSignCanvas.width - 14, marketSignCanvas.height - 14);
+    marketSignContext.direction = 'rtl';
+    marketSignContext.textAlign = 'center';
+    marketSignContext.textBaseline = 'middle';
+    marketSignContext.fillStyle = '#fff0cd';
+    marketSignContext.font = 'bold 64px Tahoma, Arial, sans-serif';
+    marketSignContext.fillText('بيع الميناء', 256, 76);
+  }
+  const marketSignTexture = new THREE.CanvasTexture(marketSignCanvas);
+  marketSignTexture.colorSpace = THREE.SRGBColorSpace;
+  const marketSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.75, 0.8),
+    new THREE.MeshBasicMaterial({ map: marketSignTexture, side: THREE.DoubleSide }),
+  );
+  marketSign.position.set(0, kioskGroundY + 2.92, -0.92);
+  kiosk.add(marketSign);
+  const fruitColors = [0xe25d43, 0xe6a82b, 0x91b84b];
+  fruitColors.forEach((color, index) => {
+    const fruit = new THREE.Mesh(
+      new THREE.SphereGeometry(0.17, 10, 8),
+      new THREE.MeshStandardMaterial({ color, roughness: 0.8 }),
+    );
+    fruit.position.set((index - 1) * 0.46, kioskGroundY + 1.42, -0.12);
+    fruit.castShadow = true;
+    kiosk.add(fruit);
+  });
+  kiosk.position.set(saleKiosk.x, 0, saleKiosk.z);
+  group.add(kiosk);
+
   const harbor = { x: THREE.MathUtils.clamp(shore.waterX + 5, -worldSize / 2 + 2, worldSize / 2 - 2), z: harborZ };
   const piers: WorldMapPath[] = [{
     id: 'harbor-pier',
     points: [{ x: dockStartX, z: harborZ }, { x: dockEndX, z: harborZ }],
   }];
 
-  return { group, roads, bridges, piers, harbor, walkableSurfaces };
+  return { group, roads, bridges, piers, harbor, saleKiosk, walkableSurfaces };
 }
 
 export function disposeWorldInfrastructure(layout: WorldInfrastructureLayout): void {
@@ -478,7 +544,10 @@ export function disposeWorldInfrastructure(layout: WorldInfrastructureLayout): v
     if (!(object instanceof THREE.Mesh)) return;
     geometries.add(object.geometry);
     const meshMaterials = Array.isArray(object.material) ? object.material : [object.material];
-    meshMaterials.forEach(material => materials.add(material));
+    meshMaterials.forEach(material => {
+      if ('map' in material && material.map instanceof THREE.Texture) material.map.dispose();
+      materials.add(material);
+    });
   });
   geometries.forEach(geometry => geometry.dispose());
   materials.forEach(material => material.dispose());
