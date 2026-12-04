@@ -976,8 +976,6 @@ export default function BatmosGame() {
   const [showWorldMap, setShowWorldMap] = useState(false);
   const [worldMapData, setWorldMapData] = useState<WorldMapSnapshot>({
     player: { x: 0, z: 0, heading: Math.PI },
-    food: null,
-    water: null,
     mate: null,
     home: null,
   });
@@ -1439,8 +1437,6 @@ export default function BatmosGame() {
     const playerPos = new THREE.Vector3(startX, terrainH(startX,startZ)+aDef.eyeH, startZ);
     setWorldMapData({
       player: { x: startX, z: startZ, heading: Math.PI },
-      food: null,
-      water: null,
       mate: null,
       home: null,
     });
@@ -2096,34 +2092,6 @@ export default function BatmosGame() {
       if (t.compassTimer >= 0.2) {
         t.compassTimer = 0;
         const px = t.playerPos.x, pz = t.playerPos.z;
-        let food: WorldMapPoint | null = null;
-        let foodDistance = Infinity;
-        for (const item of t.foods) {
-          if (item.eaten) continue;
-          const distance = (item.pos.x - px) ** 2 + (item.pos.z - pz) ** 2;
-          if (distance < foodDistance) {
-            foodDistance = distance;
-            food = { x: item.pos.x, z: item.pos.z };
-          }
-        }
-
-        let water: WorldMapPoint | null = null;
-        let waterDistance = Infinity;
-        for (let a=0;a<16;a++) {
-          const ang=(a/16)*Math.PI*2;
-          for (let r=10;r<=120;r+=10) {
-            const wx=px+Math.cos(ang)*r, wz=pz+Math.sin(ang)*r;
-            if (terrainH(wx,wz)<CFG.WATER_LEVEL) {
-              const distance = r * r;
-              if (distance < waterDistance) {
-                waterDistance = distance;
-                water = { x: wx, z: wz };
-              }
-              break;
-            }
-          }
-        }
-
         const mate = t.mateBot?.alive
           ? { x: t.mateBot.pos.x, z: t.mateBot.pos.z }
           : null;
@@ -2136,8 +2104,6 @@ export default function BatmosGame() {
 
         setWorldMapData({
           player: { x: px, z: pz, heading: t.playerFacing },
-          food,
-          water,
           mate,
           home,
         });

@@ -13,8 +13,6 @@ export interface WorldMapPath {
 
 export interface WorldMapSnapshot {
   player: WorldMapPoint & { heading: number };
-  food: WorldMapPoint | null;
-  water: WorldMapPoint | null;
   mate: WorldMapPoint | null;
   home: WorldMapPoint | null;
 }
@@ -164,22 +162,6 @@ function MapSurface({
           aria-label="موقع المنزل"
         >⌂</span>
       )}
-      {snapshot.food && (
-        <span
-          className="world-map-marker world-map-marker--food"
-          style={mapPosition(snapshot.food, worldSize)}
-          title="طعام قريب"
-          aria-label="طعام قريب"
-        >🌿</span>
-      )}
-      {snapshot.water && (
-        <span
-          className="world-map-marker world-map-marker--water"
-          style={mapPosition(snapshot.water, worldSize)}
-          title="ماء قريب"
-          aria-label="ماء قريب"
-        >💧</span>
-      )}
       {snapshot.mate && (
         <span
           className="world-map-marker world-map-marker--mate"
@@ -275,8 +257,6 @@ export default function WorldMap({
             <footer className="world-map-legend" aria-label="مفتاح الخريطة">
               <span><i className="world-map-legend__player" /> موقعك واتجاهك</span>
               <span><i className="world-map-legend__home">⌂</i> المنزل</span>
-              <span><i className="world-map-legend__water">●</i> الماء</span>
-              <span><i className="world-map-legend__food">●</i> الطعام</span>
               <span><i className="world-map-legend__mate">●</i> الشريك</span>
               <span><i className="world-map-legend__road" /> طريق</span>
               <span><i className="world-map-legend__bridge" /> جسر</span>

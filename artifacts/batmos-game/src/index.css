@@ -500,8 +500,6 @@ canvas#game-canvas {
   font-size: 14px;
   font-weight: 900;
 }
-.world-map-marker--water,
-.world-map-marker--food,
 .world-map-marker--mate { font-size: 12px; }
 .world-map-player {
   width: 10px;
@@ -604,8 +602,6 @@ canvas#game-canvas {
 }
 .world-map-legend__player { border: 3px solid #df4438; background: #fff0a1; }
 .world-map-legend__home { color: #3d2b12; background: #f3ca68; font-size: 12px !important; }
-.world-map-legend__water { background: #1c698f; }
-.world-map-legend__food { background: #91c761; }
 .world-map-legend__mate { background: #f0d65d; }
 .world-map-legend__road { width: 16px !important; height: 3px !important; border-radius: 2px !important; background: #827a61; }
 .world-map-legend__bridge { width: 16px !important; height: 4px !important; border-radius: 2px !important; background: #c89254; }
