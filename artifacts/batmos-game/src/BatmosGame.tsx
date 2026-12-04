@@ -7,6 +7,23 @@ import StorePanel, {
   type MarketInventory,
   type MarketOffer,
 } from './StorePanel';
+import { BackpackPanel, StoragePanel } from './InventoryPanels';
+import {
+  RESOURCE_GOODS,
+  STORAGE_BUILD_COST,
+  countResources,
+  createEmptyResources,
+  createEmptyStorages,
+  getBackpackCapacity,
+  getBackpackUpgradeCost,
+  getStorageUpgradeCost,
+  getStorageCapacity,
+  type ResourceCounts,
+  type StorageCollection,
+  type StorageKind,
+  type StorageRecord,
+  type StorageTransferDirection,
+} from './inventory-system';
 import WorldMap, { type WorldMapPoint, type WorldMapSnapshot } from './WorldMap';
 import {
   addWaterwaysToTerrain,
@@ -49,6 +66,7 @@ type BotState = 'wander' | 'flee' | 'chase' | 'attack' | 'idle';
 const FARMING_STORAGE_KEY = 'batmos-farming-v1';
 const STARTING_COINS = 120;
 const FARM_HARVEST_RANGE = 5.5;
+const STORAGE_INTERACTION_RANGE = 6.2;
 const SELL_PRICES: Record<MarketGood, number> = {
   wood: 3,
   stone: 2,
@@ -143,12 +161,15 @@ interface FoodNode {
 }
 type CollectibleAction =
   | { kind: 'food'; foodId: number }
-  | { kind: 'farm'; farmId: number };
+  | { kind: 'farm'; farmId: number }
+  | { kind: 'storage'; storageKind: StorageKind };
 type CollectButtonTarget = { x: number; y: number; action: CollectibleAction; label: string };
 interface QuestStep {
   id: string; textAr: string; target: number; progress: number; done: boolean;
 }
 interface SurvivalState extends MarketInventory {
+  backpackLevel: number;
+  storages: StorageCollection;
   power: number;
   phase: GamePhase; animal: AnimalKey; gender: Gender;
   surviveTimer: number; quests: QuestStep[]; allQuestsDone: boolean;
@@ -167,7 +188,18 @@ interface FarmPlot {
 }
 interface FarmPlacementTarget { x: number; y: number; z: number }
 interface SavedFarm { id: number; kind: FarmKind; x: number; z: number; readyAt: number }
-interface SavedEconomy { inventory: MarketInventory; farms: SavedFarm[] }
+interface SavedEconomy {
+  inventory: MarketInventory;
+  backpackLevel: number;
+  storages: StorageCollection;
+  farms: SavedFarm[];
+}
+interface StorageBuildingMesh {
+  kind: StorageKind;
+  mesh: THREE.Group;
+  pos: THREE.Vector3;
+  level: number;
+}
 interface Harvestable {
   id: number; mesh: THREE.Object3D; pos: THREE.Vector3;
   kind: 'tree' | 'rock'; hitsRemaining: number; totalHits: number;
@@ -579,19 +611,175 @@ function mat(hex: number, rough = 0.85, metal = 0): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: metal });
 }
 
+function makeStorageBuildingMesh(kind: StorageKind, level: number): THREE.Group {
+  const root = new THREE.Group();
+  root.name = `storage-${kind}-level-${level}`;
+  const levelIndex = Math.max(0, level - 1);
+  const width = 3.6 + Math.min(levelIndex, 14) * 0.22;
+  const depth = 3.2 + Math.min(levelIndex, 14) * 0.18;
+  const wallHeight = 2.05 + Math.min(levelIndex, 14) * 0.48;
+  const produceStore = kind === "produce";
+  const wallMaterial = mat(produceStore ? 0x987747 : 0x87613d);
+  const trimMaterial = mat(produceStore ? 0xd4b775 : 0xb08a55);
+  const roofMaterial = mat(produceStore ? 0x637e43 : 0x66533a);
+  const darkMaterial = mat(0x392c1f);
+  const glassMaterial = new THREE.MeshStandardMaterial({
+    color: produceStore ? 0x9dbb71 : 0x9eb6a0,
+    roughness: 0.42,
+    metalness: 0.05,
+    emissive: produceStore ? 0x233b12 : 0x182923,
+    emissiveIntensity: 0.14,
+  });
+  const addBox = (
+    widthValue: number,
+    heightValue: number,
+    depthValue: number,
+    x: number,
+    y: number,
+    z: number,
+    material: THREE.Material,
+    rotationY = 0,
+  ) => {
+    const piece = new THREE.Mesh(new THREE.BoxGeometry(widthValue, heightValue, depthValue), material);
+    piece.position.set(x, y, z);
+    piece.rotation.y = rotationY;
+    piece.castShadow = true;
+    piece.receiveShadow = true;
+    root.add(piece);
+    return piece;
+  };
+
+  addBox(width + 0.34, 0.22, depth + 0.34, 0, 0.11, 0, trimMaterial);
+  addBox(width, wallHeight, depth, 0, 0.22 + wallHeight / 2, 0, wallMaterial);
+  addBox(width + 0.5, 0.2, depth + 0.5, 0, wallHeight + 0.34, 0, roofMaterial);
+  addBox(width + 0.24, 0.1, 0.13, 0, wallHeight + 0.5, depth * 0.24, trimMaterial);
+  addBox(width + 0.24, 0.1, 0.13, 0, wallHeight + 0.5, -depth * 0.24, trimMaterial);
+
+  const doorWidth = 0.82;
+  const doorHeight = Math.min(1.62, wallHeight - 0.26);
+  addBox(doorWidth, doorHeight, 0.1, 0, 0.22 + doorHeight / 2, depth / 2 + 0.055, darkMaterial);
+  addBox(doorWidth + 0.16, 0.11, 0.15, 0, 0.22 + doorHeight + 0.06, depth / 2 + 0.08, trimMaterial);
+  addBox(0.12, doorHeight + 0.15, 0.12, -doorWidth / 2 - 0.07, 0.22 + doorHeight / 2, depth / 2 + 0.08, trimMaterial);
+  addBox(0.12, doorHeight + 0.15, 0.12, doorWidth / 2 + 0.07, 0.22 + doorHeight / 2, depth / 2 + 0.08, trimMaterial);
+  addBox(0.08, 0.08, 0.05, doorWidth * 0.28, 0.22 + doorHeight * 0.5, depth / 2 + 0.12, trimMaterial);
+
+  const windowSize = 0.48;
+  addBox(windowSize, windowSize, 0.06, -width * 0.28, wallHeight * 0.62, depth / 2 + 0.06, glassMaterial);
+  addBox(windowSize, windowSize, 0.06, width * 0.28, wallHeight * 0.62, depth / 2 + 0.06, glassMaterial);
+  addBox(windowSize + 0.13, 0.08, 0.1, -width * 0.28, wallHeight * 0.62 + windowSize / 2 + 0.06, depth / 2 + 0.08, trimMaterial);
+  addBox(windowSize + 0.13, 0.08, 0.1, width * 0.28, wallHeight * 0.62 + windowSize / 2 + 0.06, depth / 2 + 0.08, trimMaterial);
+
+  if (level > 1) {
+    for (let tier = 1; tier < Math.min(level, 5); tier++) {
+      const railY = 0.3 + (wallHeight / Math.min(level, 5)) * tier;
+      addBox(width + 0.06, 0.08, depth + 0.06, 0, railY, 0, trimMaterial);
+    }
+  }
+
+  const signCanvas = document.createElement("canvas");
+  signCanvas.width = 512;
+  signCanvas.height = 160;
+  const context = signCanvas.getContext("2d");
+  if (context) {
+    context.fillStyle = produceStore ? "#40572e" : "#51402c";
+    context.fillRect(0, 0, signCanvas.width, signCanvas.height);
+    context.strokeStyle = "#dec28a";
+    context.lineWidth = 8;
+    context.strokeRect(8, 8, signCanvas.width - 16, signCanvas.height - 16);
+    context.direction = "rtl";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillStyle = "#fff0cd";
+    context.font = "bold 48px Tahoma, Arial, sans-serif";
+    context.fillText(produceStore ? "المحاصيل والثمار" : "المواد والمعدات", 256, 60);
+    context.font = "bold 30px Tahoma, Arial, sans-serif";
+    context.fillStyle = "#decf9e";
+    context.fillText(`المستوى ${level}`, 256, 118);
+  }
+  const signTexture = new THREE.CanvasTexture(signCanvas);
+  signTexture.colorSpace = THREE.SRGBColorSpace;
+  const signMaterial = new THREE.MeshBasicMaterial({ map: signTexture, side: THREE.DoubleSide });
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.58, 0.72), signMaterial);
+  sign.position.set(0, wallHeight + 0.86, depth / 2 + 0.12);
+  root.add(sign);
+
+  if (produceStore) {
+    for (const side of [-1, 1]) {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.54, 0.62), trimMaterial);
+      crate.position.set(side * (width / 2 + 0.42), 0.4, depth * 0.18);
+      crate.castShadow = true;
+      crate.receiveShadow = true;
+      root.add(crate);
+      for (let slat = 0; slat < 3; slat++) {
+        addBox(0.04, 0.58, 0.66, side * (width / 2 + 0.21 + slat * 0.2), 0.4, depth * 0.18, wallMaterial);
+      }
+    }
+  } else {
+    addBox(0.72, 0.52, 0.72, width / 2 + 0.5, 0.38, depth * 0.2, trimMaterial);
+    addBox(0.72, 0.52, 0.72, width / 2 + 0.5, 0.9, depth * 0.2, wallMaterial);
+  }
+
+  return root;
+}
+
+function disposeStorageBuildingMesh(mesh: THREE.Group): void {
+  mesh.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    child.geometry.dispose();
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    for (const material of materials) {
+      if ("map" in material && material.map instanceof THREE.Texture) material.map.dispose();
+      material.dispose();
+    }
+  });
+}
+
 function readSavedEconomy(): SavedEconomy {
-  const fallback: SavedEconomy = { inventory: { ...DEFAULT_INVENTORY }, farms: [] };
+  const fallback: SavedEconomy = {
+    inventory: { ...DEFAULT_INVENTORY },
+    backpackLevel: 1,
+    storages: createEmptyStorages(),
+    farms: [],
+  };
   try {
     const raw = window.localStorage.getItem(FARMING_STORAGE_KEY);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as { version?: number; inventory?: Partial<MarketInventory>; farms?: unknown[] };
-    if (parsed.version !== 1 || !parsed.inventory) return fallback;
+    const parsed = JSON.parse(raw) as {
+      version?: number;
+      inventory?: Partial<MarketInventory>;
+      backpackLevel?: number;
+      storages?: Partial<Record<StorageKind, unknown>>;
+      farms?: unknown[];
+    };
+    if ((parsed.version !== 1 && parsed.version !== 2) || !parsed.inventory) return fallback;
     const inventory = { ...DEFAULT_INVENTORY };
     for (const good of Object.keys(inventory) as (keyof MarketInventory)[]) {
       const value = parsed.inventory[good];
       if (typeof value === 'number' && Number.isFinite(value)) {
         inventory[good] = Math.max(0, Math.floor(value));
       }
+    }
+    const storages = createEmptyStorages();
+    for (const kind of ['materials', 'produce'] as const) {
+      const saved = parsed.storages?.[kind] as Partial<StorageRecord> | undefined;
+      const savedInventory = saved?.inventory as Partial<ResourceCounts> | undefined;
+      const storageInventory = createEmptyResources();
+      for (const good of RESOURCE_GOODS) {
+        const value = savedInventory?.[good];
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          storageInventory[good] = Math.max(0, Math.floor(value));
+        }
+      }
+      const savedLevel = Number.isFinite(saved?.level) ? Math.max(0, Math.floor(saved!.level!)) : 0;
+      const level = savedLevel > 0 || countResources(storageInventory) === 0 ? savedLevel : 1;
+      const validX = Number.isFinite(saved?.x) && Math.abs(saved!.x!) <= CFG.MAP_SIZE / 2;
+      const validZ = Number.isFinite(saved?.z) && Math.abs(saved!.z!) <= CFG.MAP_SIZE / 2;
+      storages[kind] = {
+        level,
+        x: validX ? saved!.x! : 0,
+        z: validZ ? saved!.z! : 0,
+        inventory: storageInventory,
+      };
     }
     const farms = Array.isArray(parsed.farms)
       ? parsed.farms.slice(0, 100).flatMap((item, index): SavedFarm[] => {
@@ -612,28 +800,25 @@ function readSavedEconomy(): SavedEconomy {
           }];
         })
       : [];
-    return { inventory, farms };
+    const backpackLevel = Number.isFinite(parsed.backpackLevel)
+      ? Math.max(1, Math.floor(parsed.backpackLevel!))
+      : 1;
+    return { inventory, backpackLevel, storages, farms };
   } catch {
     return fallback;
   }
 }
 
-function saveEconomy(inventory: MarketInventory, farms: FarmPlot[]): void {
+function saveEconomy(state: SurvivalState, farms: FarmPlot[]): void {
   try {
     window.localStorage.setItem(FARMING_STORAGE_KEY, JSON.stringify({
-      version: 1,
+      version: 2,
       inventory: {
-        coins: inventory.coins,
-        wood: inventory.wood,
-        stone: inventory.stone,
-        meat: inventory.meat,
-        wheat: inventory.wheat,
-        corn: inventory.corn,
-        onion: inventory.onion,
-        apple: inventory.apple,
-        orange: inventory.orange,
-        lemon: inventory.lemon,
+        coins: state.coins,
+        ...Object.fromEntries(RESOURCE_GOODS.map(good => [good, state[good]])),
       },
+      backpackLevel: state.backpackLevel,
+      storages: state.storages,
       farms: farms.map(({ id, kind, pos, readyAt }) => ({ id, kind, x: pos.x, z: pos.z, readyAt })),
     }));
   } catch {
@@ -953,6 +1138,7 @@ function makeQuests(animal: AnimalKey): QuestStep[] {
 export default function BatmosGame() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef  = useRef<SurvivalState>({
+    backpackLevel:1, storages:createEmptyStorages(),
     power:100,
     phase:'booting', animal:'human', gender:'male',
     surviveTimer:0, quests:[], allQuestsDone:false, mateFound:false,
@@ -964,6 +1150,8 @@ export default function BatmosGame() {
   const [collectTarget, setCollectTarget] = useState<CollectButtonTarget | null>(null);
   const [showQuests, setShowQuests]   = useState(false);
   const [showStore, setShowStore] = useState(false);
+  const [showBackpack, setShowBackpack] = useState(false);
+  const [activeStorage, setActiveStorage] = useState<StorageKind | null>(null);
   const [placementItem, setPlacementItem] = useState<FarmKind | null>(null);
   const [buildMode, setBuildMode] = useState(false);
   const [buildMaterial, setBuildMaterial] = useState<BuildingMaterial>('stone');
@@ -981,6 +1169,8 @@ export default function BatmosGame() {
   });
   const doorDialogRef = useRef<DoorDialog | null>(null);
   const worldMapOpenRef = useRef(false);
+  const inventoryOverlayOpenRef = useRef(false);
+  const activeStorageRef = useRef<StorageKind | null>(null);
   const buildModeRef = useRef(false);
   const placementItemRef = useRef<FarmKind | null>(null);
   const buildMaterialRef = useRef<BuildingMaterial>('stone');
@@ -1020,6 +1210,7 @@ export default function BatmosGame() {
     buildingBlocks: BuildingBlock[];
     doors: WoodenDoor[];
     farmPlots: FarmPlot[];
+    storages: StorageBuildingMesh[];
     buildingDebris: BuildingDebris[];
     infrastructure: WorldInfrastructureLayout;
     highlightedBuildingBlock: BuildingBlock | null;
@@ -1080,6 +1271,54 @@ export default function BatmosGame() {
     setShowWorldMap(false);
   }, []);
 
+  const closeInventoryPanels = useCallback(() => {
+    inventoryOverlayOpenRef.current = false;
+    activeStorageRef.current = null;
+    setActiveStorage(null);
+    setShowBackpack(false);
+    setShowStore(false);
+    const t = threeRef.current;
+    if (t) {
+      t.keys = {};
+      t.mouseButtonHeld = false;
+    }
+  }, []);
+
+  const openBackpackPanel = useCallback(() => {
+    inventoryOverlayOpenRef.current = true;
+    activeStorageRef.current = null;
+    setActiveStorage(null);
+    setShowBackpack(true);
+    setShowStore(false);
+    setShowQuests(false);
+    const t = threeRef.current;
+    if (t) {
+      t.keys = {};
+      t.mouseButtonHeld = false;
+    }
+    touchMoveRef.current = { x: 0, y: 0 };
+    joystickCenterRef.current = null;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
+  const openStoragePanel = useCallback((kind: StorageKind) => {
+    if (stateRef.current.storages[kind].level < 1) return;
+    inventoryOverlayOpenRef.current = true;
+    activeStorageRef.current = kind;
+    setActiveStorage(kind);
+    setShowBackpack(false);
+    setShowStore(false);
+    setShowQuests(false);
+    const t = threeRef.current;
+    if (t) {
+      t.keys = {};
+      t.mouseButtonHeld = false;
+    }
+    touchMoveRef.current = { x: 0, y: 0 };
+    joystickCenterRef.current = null;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
   // ── POINTER LOCK ──────────────────────────────────────
   useEffect(() => {
     const onPL  = () => { if (threeRef.current) threeRef.current.pointerLocked = true; };
@@ -1107,6 +1346,8 @@ export default function BatmosGame() {
     const quests = makeQuests(animal);
     const savedEconomy = readSavedEconomy();
     stateRef.current = {
+      backpackLevel:savedEconomy.backpackLevel,
+      storages:savedEconomy.storages,
       power:100,
       phase:'playing', animal, gender,
       surviveTimer:0, quests, allQuestsDone:false, mateFound:false,
@@ -1116,7 +1357,11 @@ export default function BatmosGame() {
     setUi({ ...stateRef.current });
     placementItemRef.current = null;
     setPlacementItem(null);
+    inventoryOverlayOpenRef.current = false;
+    activeStorageRef.current = null;
     setShowStore(false);
+    setShowBackpack(false);
+    setActiveStorage(null);
     worldMapOpenRef.current = false;
     setShowWorldMap(false);
     buildModeRef.current = false;
@@ -1282,6 +1527,41 @@ export default function BatmosGame() {
       setFarmRipe(plot, plot.ripe);
       scene.add(mesh);
       farmPlots.push(plot);
+    }
+
+    const storageBuildings: StorageBuildingMesh[] = [];
+    for (const kind of ['materials', 'produce'] as const) {
+      const saved = savedEconomy.storages[kind];
+      if (saved.level < 1) continue;
+      let x = saved.x;
+      let z = saved.z;
+      const offsets: Array<[number, number]> = [[0, 0]];
+      for (let radius = 2; radius <= 24; radius += 2) {
+        for (let step = 0; step < 12; step++) {
+          const angle = (step / 12) * Math.PI * 2;
+          offsets.push([Math.round(Math.cos(angle) * radius), Math.round(Math.sin(angle) * radius)]);
+        }
+      }
+      const dryPosition = offsets.find(([offsetX, offsetZ]) => {
+        const candidateX = Math.round(saved.x + offsetX);
+        const candidateZ = Math.round(saved.z + offsetZ);
+        return terrainH(candidateX, candidateZ) > CFG.WATER_LEVEL + 0.55
+          && !isNearWorldRoad(clearPaths, candidateX, candidateZ, 4.5)
+          && !isBlockedByHarvestable(candidateX, candidateZ, harvestables)
+          && !farmPlots.some(plot => Math.hypot(plot.pos.x - candidateX, plot.pos.z - candidateZ) < 4.5)
+          && !storageBuildings.some(building => Math.hypot(building.pos.x - candidateX, building.pos.z - candidateZ) < 7);
+      });
+      if (dryPosition) {
+        x = Math.round(saved.x + dryPosition[0]);
+        z = Math.round(saved.z + dryPosition[1]);
+        saved.x = x;
+        saved.z = z;
+      }
+      const y = terrainH(x, z);
+      const mesh = makeStorageBuildingMesh(kind, saved.level);
+      mesh.position.set(x, y, z);
+      scene.add(mesh);
+      storageBuildings.push({ kind, mesh, pos: new THREE.Vector3(x, y, z), level: saved.level });
     }
 
     const buildingPreview = new THREE.Mesh(
@@ -1458,7 +1738,7 @@ export default function BatmosGame() {
       mateBot, mateMarker,
       infrastructure,
       compassTimer:0,
-      harvestables, buildingBlocks, doors, farmPlots, buildingDebris:[],
+       harvestables, buildingBlocks, doors, farmPlots, storages:storageBuildings, buildingDebris:[],
       highlightedBuildingBlock:null, fadedBuildingBlocks:new Set(),
       buildingPreview,
       buildRaycaster:new THREE.Raycaster(), buildPointer:new THREE.Vector2(0,0), buildTarget:null,
@@ -1478,6 +1758,13 @@ export default function BatmosGame() {
         return;
       }
       if (stateRef.current.phase !== 'playing') return;
+      if (inventoryOverlayOpenRef.current) {
+        if (down && e.code === 'Escape') {
+          e.preventDefault();
+          closeInventoryPanels();
+        }
+        return;
+      }
       if (doorDialogRef.current) {
         if (down && e.code === 'Escape') {
           e.preventDefault();
@@ -1548,7 +1835,7 @@ export default function BatmosGame() {
       const dt = Math.min(t.clock.getDelta(), 0.05);
       const st = stateRef.current;
       if (st.phase !== 'playing') { t.renderer.render(t.scene, t.camera); t.animFrame = requestAnimationFrame(gameLoop); return; }
-      if (doorDialogRef.current) {
+      if (doorDialogRef.current || inventoryOverlayOpenRef.current) {
         t.renderer.render(t.scene, t.camera);
         t.animFrame = requestAnimationFrame(gameLoop);
         return;
@@ -1594,6 +1881,17 @@ export default function BatmosGame() {
       t.playerVel.y += CFG.GRAVITY * dt;
       t.playerPos.y += t.playerVel.y * dt;
       moveWithWorldCollision(t.playerPos, move.x, move.z, t.harvestables, t.buildingBlocks, t.doors, aDef2.eyeH);
+      for (const storage of t.storages) {
+        const dx = t.playerPos.x - storage.pos.x;
+        const dz = t.playerPos.z - storage.pos.z;
+        const distance = Math.hypot(dx, dz);
+        const collisionRadius = 2.7 + Math.min(storage.level - 1, 12) * 0.1;
+        if (distance < collisionRadius) {
+          const safeDistance = distance || 0.001;
+          t.playerPos.x = storage.pos.x + (dx / safeDistance) * collisionRadius;
+          t.playerPos.z = storage.pos.z + (dz / safeDistance) * collisionRadius;
+        }
+      }
 
       // Terrain collision
       const roadOrPierY = getWorldSurfaceHeightAt(
@@ -1720,9 +2018,14 @@ export default function BatmosGame() {
           t.farmTarget = target;
           t.farmPreview.position.set(target.x, target.y, target.z);
           t.farmPreview.visible = true;
-          const issue = getFarmPlacementIssue(
-            placementItemRef.current, target, t.farmPlots, t.buildingBlocks, t.harvestables,
+          const overlapsStorage = t.storages.some(
+            storage => Math.hypot(storage.pos.x - target.x, storage.pos.z - target.z) < 4.6,
           );
+          const issue = overlapsStorage
+            ? 'اترك مساحة حول مباني التخزين'
+            : getFarmPlacementIssue(
+              placementItemRef.current, target, t.farmPlots, t.buildingBlocks, t.harvestables,
+            );
           t.farmPreview.traverse(child => {
             if (!(child instanceof THREE.Mesh)) return;
             const materials = Array.isArray(child.material) ? child.material : [child.material];
@@ -1753,14 +2056,19 @@ export default function BatmosGame() {
               : normalizeBuildingTarget(rawTarget, material)
             : null;
           if (t.buildTarget) {
-            const issue = isDoor
-              ? getDoorPlacementIssue(
-                t.buildTarget, doorYaw, t.buildingBlocks, t.doors, st.wood,
-              )
-              : getBuildingPlacementIssue(
-                t.buildTarget, material, t.buildingBlocks, t.doors, t.harvestables,
-                t.playerPos, st.wood, st.stone,
-              );
+            const overlapsStorage = t.storages.some(
+              storage => Math.hypot(storage.pos.x - t.buildTarget!.x, storage.pos.z - t.buildTarget!.z) < 4.6,
+            );
+            const issue = overlapsStorage
+              ? 'اترك مساحة حول مباني التخزين'
+              : isDoor
+                ? getDoorPlacementIssue(
+                  t.buildTarget, doorYaw, t.buildingBlocks, t.doors, st.wood,
+                )
+                : getBuildingPlacementIssue(
+                  t.buildTarget, material, t.buildingBlocks, t.doors, t.harvestables,
+                  t.playerPos, st.wood, st.stone,
+                );
             const isRoof = material === 'wood';
             t.buildingPreview.scale.set(
               isDoor ? WOODEN_DOOR_WIDTH : isRoof ? ROOF_SIZE : 1,
@@ -1914,6 +2222,15 @@ export default function BatmosGame() {
           collectAction = { kind: 'farm', farmId: plot.id };
         }
       }
+      for (const storage of t.storages) {
+        const distance = t.playerPos.distanceTo(storage.pos);
+        if (distance < STORAGE_INTERACTION_RANGE && (!collectWorldPos || distance < nearestFoodDistance)) {
+          nearestFoodDistance = distance;
+          collectWorldPos = storage.pos.clone();
+          collectWorldPos.y += 2.7 + Math.min(storage.level - 1, 8) * 0.28;
+          collectAction = { kind: 'storage', storageKind: storage.kind };
+        }
+      }
 
       if (collectWorldPos && collectAction) {
         const projected = collectWorldPos.project(t.camera);
@@ -1925,13 +2242,15 @@ export default function BatmosGame() {
             x: ((projected.x + 1) / 2) * window.innerWidth,
             y: ((1 - projected.y) / 2) * window.innerHeight,
             action: collectAction,
-            label: collectAction.kind === 'farm' ? 'حصاد' : 'تحصيل',
+            label: collectAction.kind === 'farm' ? 'حصاد' : collectAction.kind === 'storage' ? 'فتح المخزن' : 'تحصيل',
           };
           setCollectTarget(previous => previous
             && previous.action.kind === nextTarget.action.kind
             && (previous.action.kind === 'food'
               ? nextTarget.action.kind === 'food' && previous.action.foodId === nextTarget.action.foodId
-              : nextTarget.action.kind === 'farm' && previous.action.farmId === nextTarget.action.farmId)
+              : previous.action.kind === 'farm'
+                ? nextTarget.action.kind === 'farm' && previous.action.farmId === nextTarget.action.farmId
+                : nextTarget.action.kind === 'storage' && previous.action.storageKind === nextTarget.action.storageKind)
             && Math.abs(previous.x - nextTarget.x) < 1.5
             && Math.abs(previous.y - nextTarget.y) < 1.5
             ? previous
@@ -1968,6 +2287,15 @@ export default function BatmosGame() {
           const mQ = st.quests.find(q=>q.id==='mate');
           if (mQ && !mQ.done) { mQ.progress=1; mQ.done=true; }
           hint='💚 وجدت شريكاً! أكمل المهام أولاً';
+        }
+      }
+      if (!hint) {
+        const nearbyStorage = t.storages
+          .map(storage => ({ storage, distance: t.playerPos.distanceTo(storage.pos) }))
+          .filter(({ distance }) => distance < STORAGE_INTERACTION_RANGE)
+          .sort((left, right) => left.distance - right.distance)[0]?.storage;
+        if (nearbyStorage) {
+          hint = `اضغط F لفتح ${nearbyStorage.kind === 'materials' ? 'مخزن المواد' : 'مخزن المحاصيل'}`;
         }
       }
       if (!hint) {
@@ -2133,7 +2461,7 @@ export default function BatmosGame() {
       renderer.dispose();
     };
     threeRef.current!.animFrame = requestAnimationFrame(gameLoop);
-  }, [closeDoorDialog, closeWorldMap]);
+  }, [closeDoorDialog, closeWorldMap, closeInventoryPanels]);
 
   // ── INTERACTION HANDLER ───────────────────────────────
   const handleInteract = useCallback((target?: CollectibleAction) => {
@@ -2158,6 +2486,17 @@ export default function BatmosGame() {
         return;
       }
     }
+    const storageTarget = target?.kind === 'storage'
+      ? t.storages.find(storage => storage.kind === target.storageKind)
+      : target ? undefined : t.storages
+        .map(storage => ({ storage, distance: t.playerPos.distanceTo(storage.pos) }))
+        .filter(({ distance }) => distance < STORAGE_INTERACTION_RANGE)
+        .sort((left, right) => left.distance - right.distance)[0]?.storage;
+    if (storageTarget && t.playerPos.distanceTo(storageTarget.pos) < STORAGE_INTERACTION_RANGE) {
+      openStoragePanel(storageTarget.kind);
+      return;
+    }
+    if (target?.kind === 'storage') return;
     const nearbyRipeFarm = t.farmPlots.find(plot =>
       plot.ripe && t.playerPos.distanceTo(plot.pos) < FARM_HARVEST_RANGE
     );
@@ -2165,6 +2504,14 @@ export default function BatmosGame() {
       ? t.farmPlots.find(plot => plot.id === target.farmId && plot.ripe && t.playerPos.distanceTo(plot.pos) < FARM_HARVEST_RANGE)
       : target ? undefined : nearbyRipeFarm;
     if (farmTarget) {
+      const backpackCount = countResources(st);
+      const backpackCapacity = getBackpackCapacity(st.backpackLevel);
+      if (backpackCount >= backpackCapacity) {
+        st.resourceNotice = `الحقيبة ممتلئة (${backpackCount}/${backpackCapacity})؛ أودع الموارد أو رقِّ الحقيبة`;
+        st.resourceNoticeTimer = 2.8;
+        setUi({ ...st });
+        return;
+      }
       st[farmTarget.kind] += 1;
       farmTarget.readyAt = Date.now() + farmTarget.productionSeconds * 1000;
       setFarmRipe(farmTarget, false);
@@ -2181,6 +2528,12 @@ export default function BatmosGame() {
       : t.foods.find(item => item.kind==='meat' && isNearby(item))
         ?? t.foods.find(item => item.kind!=='meat' && isNearby(item));
     if (food) {
+      if (food.kind === 'meat' && countResources(st) >= getBackpackCapacity(st.backpackLevel)) {
+        st.resourceNotice = `الحقيبة ممتلئة (${countResources(st)}/${getBackpackCapacity(st.backpackLevel)})؛ أودع الموارد أو رقِّ الحقيبة`;
+        st.resourceNoticeTimer = 2.8;
+        setUi({ ...st });
+        return;
+      }
       food.eaten=true;
       food.mesh.visible=false;
       food.respawn=food.respawnable?25+Math.random()*15:0;
@@ -2217,7 +2570,7 @@ export default function BatmosGame() {
     if (t.mateBot&&t.mateBot.alive&&st.allQuestsDone) {
       if (t.playerPos.distanceTo(t.mateBot.pos)<CFG.MATE_INTERACT_DIST+1) { st.phase='mated'; setUi({...st}); }
     }
-  }, [openDoorDialog]);
+  }, [openDoorDialog, openStoragePanel]);
 
   const handleEatMeat = useCallback(() => {
     const st = stateRef.current;
@@ -2290,6 +2643,8 @@ export default function BatmosGame() {
     t.farmPreview.visible = true;
     placementItemRef.current = kind;
     setPlacementItem(kind);
+    inventoryOverlayOpenRef.current = false;
+    activeStorageRef.current = null;
     setShowStore(false);
     setShowQuests(false);
     st.resourceNotice = `اختر أرضاً جافة لوضع ${offer.title}؛ تُخصم العملات عند التثبيت`;
@@ -2314,7 +2669,12 @@ export default function BatmosGame() {
 
     const x = Math.round(hit.point.x), z = Math.round(hit.point.z);
     const target = { x, y: terrainH(x, z), z };
-    const issue = getFarmPlacementIssue(kind, target, t.farmPlots, t.buildingBlocks, t.harvestables);
+    const overlapsStorage = t.storages.some(
+      storage => Math.hypot(storage.pos.x - target.x, storage.pos.z - target.z) < 4.6,
+    );
+    const issue = overlapsStorage
+      ? 'اترك مساحة حول مباني التخزين'
+      : getFarmPlacementIssue(kind, target, t.farmPlots, t.buildingBlocks, t.harvestables);
     if (issue) {
       st.resourceNotice = issue;
       st.resourceNoticeTimer = 2.4;
@@ -2359,6 +2719,169 @@ export default function BatmosGame() {
       -((clientY - rect.top) / rect.height) * 2 + 1,
     ));
   }, [placeFarmAtPointer]);
+
+  const handleBuildStorage = useCallback((kind: StorageKind) => {
+    const t = threeRef.current;
+    const st = stateRef.current;
+    if (!t || st.phase !== 'playing') return;
+    if (st.storages[kind].level > 0) {
+      st.resourceNotice = 'هذا المخزن مبني بالفعل؛ اقترب منه لفتحه';
+      st.resourceNoticeTimer = 2.4;
+      setUi({ ...st });
+      return;
+    }
+    if (st.coins < STORAGE_BUILD_COST) {
+      st.resourceNotice = `تحتاج ${STORAGE_BUILD_COST} قطعة نقدية لبناء المخزن`;
+      st.resourceNoticeTimer = 2.5;
+      setUi({ ...st });
+      return;
+    }
+
+    const paths = [...t.infrastructure.roads, ...t.infrastructure.piers];
+    let position: { x: number; z: number } | null = null;
+    for (let radius = 6; radius <= 34 && !position; radius += 2) {
+      for (let step = 0; step < 16; step++) {
+        const angle = (step / 16) * Math.PI * 2;
+        const x = Math.round(t.playerPos.x + Math.cos(angle) * radius);
+        const z = Math.round(t.playerPos.z + Math.sin(angle) * radius);
+        if (
+          Math.abs(x) > CFG.MAP_SIZE / 2 - 5 ||
+          Math.abs(z) > CFG.MAP_SIZE / 2 - 5 ||
+          terrainH(x, z) <= CFG.WATER_LEVEL + 0.55 ||
+          isNearWorldRoad(paths, x, z, 4.6) ||
+          Math.hypot(x - t.infrastructure.harbor.x, z - t.infrastructure.harbor.z) < 13 ||
+          isBlockedByHarvestable(x, z, t.harvestables) ||
+          t.farmPlots.some(plot => Math.hypot(plot.pos.x - x, plot.pos.z - z) < 4.8) ||
+          t.storages.some(storage => Math.hypot(storage.pos.x - x, storage.pos.z - z) < 7.2) ||
+          t.buildingBlocks.some(block => Math.hypot(block.x - x, block.z - z) < 3.2)
+        ) continue;
+        position = { x, z };
+        break;
+      }
+    }
+    if (!position) {
+      st.resourceNotice = 'لم أجد مساحة جافة مناسبة لبناء المخزن؛ تحرك إلى أرض مفتوحة وحاول مجدداً';
+      st.resourceNoticeTimer = 3;
+      setUi({ ...st });
+      return;
+    }
+
+    st.coins -= STORAGE_BUILD_COST;
+    const storage: StorageRecord = {
+      ...st.storages[kind],
+      level: 1,
+      x: position.x,
+      z: position.z,
+    };
+    st.storages = { ...st.storages, [kind]: storage };
+    const y = terrainH(position.x, position.z);
+    const mesh = makeStorageBuildingMesh(kind, 1);
+    mesh.position.set(position.x, y, position.z);
+    t.scene.add(mesh);
+    t.storages.push({ kind, mesh, pos: new THREE.Vector3(position.x, y, position.z), level: 1 });
+    st.resourceNotice = `بُني ${kind === 'materials' ? 'مخزن المواد والمعدات' : 'مخزن المحاصيل والثمار'}؛ اقترب منه للتخزين`;
+    st.resourceNoticeTimer = 3;
+    saveEconomy(st, t.farmPlots);
+    setUi({ ...st });
+  }, []);
+
+  const handleUpgradeBackpack = useCallback(() => {
+    const st = stateRef.current;
+    if (st.phase !== 'playing') return;
+    const cost = getBackpackUpgradeCost(st.backpackLevel);
+    if (st.coins < cost) {
+      st.resourceNotice = `تحتاج ${cost} قطعة نقدية لترقية الحقيبة`;
+      st.resourceNoticeTimer = 2.5;
+      setUi({ ...st });
+      return;
+    }
+    st.coins -= cost;
+    st.backpackLevel += 1;
+    st.resourceNotice = `ارتقت الحقيبة إلى المستوى ${st.backpackLevel}؛ سعتها ${getBackpackCapacity(st.backpackLevel)} قطعة`;
+    st.resourceNoticeTimer = 2.8;
+    saveEconomy(st, threeRef.current?.farmPlots ?? []);
+    setUi({ ...st });
+  }, []);
+
+  const handleUpgradeStorage = useCallback((kind: StorageKind) => {
+    const t = threeRef.current;
+    const st = stateRef.current;
+    const current = st.storages[kind];
+    if (!t || current.level < 1 || st.phase !== 'playing') return;
+    const cost = getStorageUpgradeCost(current.level);
+    if (st.coins < cost) {
+      st.resourceNotice = `تحتاج ${cost} قطعة نقدية لترقية المخزن`;
+      st.resourceNoticeTimer = 2.5;
+      setUi({ ...st });
+      return;
+    }
+    const nextLevel = current.level + 1;
+    st.coins -= cost;
+    st.storages = { ...st.storages, [kind]: { ...current, level: nextLevel } };
+    const buildingIndex = t.storages.findIndex(building => building.kind === kind);
+    const previous = buildingIndex >= 0 ? t.storages[buildingIndex] : undefined;
+    if (previous) {
+      t.scene.remove(previous.mesh);
+      disposeStorageBuildingMesh(previous.mesh);
+    }
+    const mesh = makeStorageBuildingMesh(kind, nextLevel);
+    const y = terrainH(current.x, current.z);
+    mesh.position.set(current.x, y, current.z);
+    t.scene.add(mesh);
+    const upgradedBuilding = { kind, mesh, pos: new THREE.Vector3(current.x, y, current.z), level: nextLevel };
+    if (buildingIndex >= 0) t.storages[buildingIndex] = upgradedBuilding;
+    else t.storages.push(upgradedBuilding);
+    st.resourceNotice = `ترقى المخزن إلى المستوى ${nextLevel}؛ سعته الآن ${getStorageCapacity(nextLevel)} قطعة`;
+    st.resourceNoticeTimer = 2.8;
+    saveEconomy(st, t.farmPlots);
+    setUi({ ...st });
+  }, []);
+
+  const handleStorageTransfer = useCallback((
+    kind: StorageKind,
+    good: MarketGood,
+    direction: StorageTransferDirection,
+    requestedAmount: number,
+  ) => {
+    const st = stateRef.current;
+    const storage = st.storages[kind];
+    if (st.phase !== 'playing' || storage.level < 1) return;
+    const amount = Math.max(0, Math.floor(requestedAmount));
+    const bagUsed = countResources(st);
+    const storageUsed = countResources(storage.inventory);
+    const bagCapacity = getBackpackCapacity(st.backpackLevel);
+    const storageCapacity = getStorageCapacity(storage.level);
+    let moved = 0;
+    if (direction === 'deposit') {
+      moved = Math.min(amount, st[good], Math.max(0, storageCapacity - storageUsed));
+      st[good] -= moved;
+    } else {
+      moved = Math.min(amount, storage.inventory[good], Math.max(0, bagCapacity - bagUsed));
+      st[good] += moved;
+    }
+    if (moved < 1) {
+      st.resourceNotice = direction === 'deposit'
+        ? 'لا توجد مساحة كافية في المخزن أو لا تملك هذه الموارد في الحقيبة'
+        : 'لا توجد مساحة كافية في الحقيبة أو لا توجد كمية للسحب';
+      st.resourceNoticeTimer = 2.5;
+      setUi({ ...st });
+      return;
+    }
+    const nextStorage = {
+      ...storage,
+      inventory: {
+        ...storage.inventory,
+        [good]: direction === 'deposit' ? storage.inventory[good] + moved : storage.inventory[good] - moved,
+      },
+    };
+    st.storages = { ...st.storages, [kind]: nextStorage };
+    st.resourceNotice = direction === 'deposit'
+      ? `أودعت ${moved} من ${GOOD_NAMES[good]}`
+      : `سحبت ${moved} من ${GOOD_NAMES[good]}`;
+    st.resourceNoticeTimer = 2;
+    saveEconomy(st, threeRef.current?.farmPlots ?? []);
+    setUi({ ...st });
+  }, []);
 
   const handleSellGood = useCallback((good: MarketGood, quantity: number) => {
     const st = stateRef.current;
@@ -2444,6 +2967,16 @@ export default function BatmosGame() {
       return;
     }
 
+    if (
+      target.hitsRemaining <= 1 &&
+      countResources(st) + 10 > getBackpackCapacity(st.backpackLevel)
+    ) {
+      st.resourceNotice = `اترك مساحة لـ10 قطع ${target.kind === 'tree' ? 'خشب' : 'حجر'} في الحقيبة قبل إكمال الحصاد`;
+      st.resourceNoticeTimer = 2.8;
+      setUi({ ...st });
+      return;
+    }
+
     target.hitsRemaining -= 1;
     target.hitTimer = 0.36;
     if (target.hitsRemaining <= 0) {
@@ -2513,9 +3046,12 @@ export default function BatmosGame() {
     }
     const yaw = Math.round(t.camYaw / (Math.PI / 2)) * (Math.PI / 2);
     const target = normalizeDoorTarget(rawTarget, yaw, t.buildingBlocks);
-    const issue = getDoorPlacementIssue(
-      target, yaw, t.buildingBlocks, t.doors, st.wood,
+    const overlapsStorage = t.storages.some(
+      storage => Math.hypot(storage.pos.x - target.x, storage.pos.z - target.z) < 4.6,
     );
+    const issue = overlapsStorage
+      ? 'اترك مساحة حول مباني التخزين'
+      : getDoorPlacementIssue(target, yaw, t.buildingBlocks, t.doors, st.wood);
     if (issue) {
       st.resourceNotice = issue;
       st.resourceNoticeTimer = 2.4;
@@ -2542,9 +3078,12 @@ export default function BatmosGame() {
         return;
       }
       const target = normalizeDoorTarget(dialog.target, dialog.yaw, t.buildingBlocks);
-      const issue = getDoorPlacementIssue(
-        target, dialog.yaw, t.buildingBlocks, t.doors, st.wood,
+      const overlapsStorage = t.storages.some(
+        storage => Math.hypot(storage.pos.x - target.x, storage.pos.z - target.z) < 4.6,
       );
+      const issue = overlapsStorage
+        ? 'اترك مساحة حول مباني التخزين'
+        : getDoorPlacementIssue(target, dialog.yaw, t.buildingBlocks, t.doors, st.wood);
       if (issue) {
         setDoorError(issue);
         return;
@@ -2601,9 +3140,14 @@ export default function BatmosGame() {
       return;
     }
     target = normalizeBuildingTarget(target, material);
-    const issue = getBuildingPlacementIssue(
-      target, material, t.buildingBlocks, t.doors, t.harvestables, t.playerPos, st.wood, st.stone,
+    const overlapsStorage = t.storages.some(
+      storage => Math.hypot(storage.pos.x - target.x, storage.pos.z - target.z) < 4.6,
     );
+    const issue = overlapsStorage
+      ? 'اترك مساحة حول مباني التخزين'
+      : getBuildingPlacementIssue(
+        target, material, t.buildingBlocks, t.doors, t.harvestables, t.playerPos, st.wood, st.stone,
+      );
     if (issue) {
       st.resourceNotice = issue;
       st.resourceNoticeTimer = 2.2;
@@ -2669,6 +3213,12 @@ export default function BatmosGame() {
         setUi({ ...st });
         return;
       }
+      if (getBackpackCapacity(st.backpackLevel) - countResources(st) < WOODEN_DOOR_COST) {
+        st.resourceNotice = 'لا توجد مساحة كافية في الحقيبة لاستعادة خشب الباب';
+        st.resourceNoticeTimer = 2.5;
+        setUi({ ...st });
+        return;
+      }
       t.doors.splice(t.doors.indexOf(nearestDoor), 1);
       t.scene.remove(nearestDoor.root);
       disposeWoodenDoor(nearestDoor);
@@ -2688,6 +3238,14 @@ export default function BatmosGame() {
     if (Math.hypot(block.x - t.playerPos.x, block.z - t.playerPos.z) > 8) {
       st.resourceNotice = 'اقترب أكثر من القطعة قبل هدمها';
       st.resourceNoticeTimer = 2;
+      setUi({ ...st });
+      return;
+    }
+    const returnGood: MarketGood = block.material === 'stone' ? 'stone' : 'wood';
+    const returnAmount = block.material === 'stone' ? 1 : ROOF_WOOD_COST;
+    if (getBackpackCapacity(st.backpackLevel) - countResources(st) < returnAmount) {
+      st.resourceNotice = `لا توجد مساحة كافية لاستعادة ${returnAmount} من ${GOOD_NAMES[returnGood]}`;
+      st.resourceNoticeTimer = 2.5;
       setUi({ ...st });
       return;
     }
@@ -2866,6 +3424,7 @@ export default function BatmosGame() {
     if (threeRef.current) {
       saveEconomy(stateRef.current, threeRef.current.farmPlots);
       cancelAnimationFrame(threeRef.current.animFrame);
+      for (const storage of threeRef.current.storages) disposeStorageBuildingMesh(storage.mesh);
       disposeWorldInfrastructure(threeRef.current.infrastructure);
       threeRef.current.renderer.dispose();
       threeRef.current.scene.clear();
@@ -2891,6 +3450,7 @@ export default function BatmosGame() {
       if (!threeRef.current) return;
       saveEconomy(stateRef.current, threeRef.current.farmPlots);
       cancelAnimationFrame(threeRef.current.animFrame);
+      for (const storage of threeRef.current.storages) disposeStorageBuildingMesh(storage.mesh);
       disposeWorldInfrastructure(threeRef.current.infrastructure);
       threeRef.current.renderer.dispose();
     };
@@ -2954,18 +3514,6 @@ export default function BatmosGame() {
               <div className="bar-fill bar-power" style={{ width:`${ui.power}%`, background:ui.power<25?'#ff3333':ui.power<50?'#ffaa00':'#44dd44' }}/>
             </div>
 
-            <div className="resource-panel hud-panel">
-              <span className="resource-chip" title="خشب" aria-label={`خشب ${ui.wood}`} data-testid="value-resource-wood"><span>🪵</span><b>خشب</b><strong>{ui.wood}</strong></span>
-              <span className="resource-chip" title="حجر" aria-label={`حجر ${ui.stone}`} data-testid="value-resource-stone"><span>🪨</span><b>حجر</b><strong>{ui.stone}</strong></span>
-              <span className="resource-chip" title="لحم" aria-label={`لحم ${ui.meat}`} data-testid="value-resource-meat"><span>🥩</span><b>لحم</b><strong>{ui.meat}</strong></span>
-              <span className="resource-chip resource-coins" title="عملات" aria-label={`عملات ${ui.coins}`} data-testid="value-resource-coins"><span>🪙</span><b>عملات</b><strong>{ui.coins}</strong></span>
-              <span className="resource-chip" title="قمح" aria-label={`قمح ${ui.wheat}`} data-testid="value-resource-wheat"><span>🌾</span><b>قمح</b><strong>{ui.wheat}</strong></span>
-              <span className="resource-chip" title="ذرة" aria-label={`ذرة ${ui.corn}`} data-testid="value-resource-corn"><span>🌽</span><b>ذرة</b><strong>{ui.corn}</strong></span>
-              <span className="resource-chip" title="بصل" aria-label={`بصل ${ui.onion}`} data-testid="value-resource-onion"><span>🧅</span><b>بصل</b><strong>{ui.onion}</strong></span>
-              <span className="resource-chip" title="تفاح" aria-label={`تفاح ${ui.apple}`} data-testid="value-resource-apple"><span>🍎</span><b>تفاح</b><strong>{ui.apple}</strong></span>
-              <span className="resource-chip" title="برتقال" aria-label={`برتقال ${ui.orange}`} data-testid="value-resource-orange"><span>🍊</span><b>برتقال</b><strong>{ui.orange}</strong></span>
-              <span className="resource-chip" title="ليمون" aria-label={`ليمون ${ui.lemon}`} data-testid="value-resource-lemon"><span>🍋</span><b>ليمون</b><strong>{ui.lemon}</strong></span>
-            </div>
             {ui.resourceNoticeTimer > 0 && <div className="resource-notice hud-panel">{ui.resourceNotice}</div>}
 
             {/* Interaction prompt */}
@@ -2991,7 +3539,7 @@ export default function BatmosGame() {
             {ui.attackFlash > 0 && <div className="attack-vignette" style={{ opacity:ui.attackFlash*3 }}/>}
 
             {/* Controls hint (keyboard) */}
-              <div className="controls-hint">العصا للحركة · زر القفز · اسحب الكاميرا · زر التفاعل يظهر قرب الأبواب · B بناء · E فأس · F للتفاعل على الكمبيوتر</div>
+              <div className="controls-hint">العصا للحركة · زر القفز · اسحب الكاميرا · تفاعل قرب الأبواب والمخازن · B بناء · E فأس · F للتفاعل</div>
           </div>
 
           {collectTarget && (
@@ -3004,7 +3552,7 @@ export default function BatmosGame() {
                 event.stopPropagation();
                 handleInteract(collectTarget.action);
               }}
-              data-testid={`button-${collectTarget.label === 'حصاد' ? 'harvest' : 'collect'}-${collectTarget.action.kind === 'farm' ? collectTarget.action.farmId : collectTarget.action.foodId}`}
+              data-testid={`button-${collectTarget.action.kind === 'farm' ? 'harvest' : collectTarget.action.kind === 'storage' ? 'open-storage' : 'collect'}-${collectTarget.action.kind === 'farm' ? collectTarget.action.farmId : collectTarget.action.kind === 'food' ? collectTarget.action.foodId : collectTarget.action.storageKind}`}
             >
               {collectTarget.label}
             </button>
@@ -3065,12 +3613,32 @@ export default function BatmosGame() {
               type="button"
               className={`action-btn btn-market${showStore?' active':''}`}
               onClick={() => {
-                setShowStore(value => !value);
-                setShowQuests(false);
+                if (showStore) {
+                  closeInventoryPanels();
+                } else {
+                  inventoryOverlayOpenRef.current = true;
+                  activeStorageRef.current = null;
+                  setActiveStorage(null);
+                  setShowBackpack(false);
+                  setShowStore(true);
+                  setShowQuests(false);
+                  const t = threeRef.current;
+                  if (t) { t.keys = {}; t.mouseButtonHeld = false; }
+                  touchMoveRef.current = { x: 0, y: 0 };
+                  joystickCenterRef.current = null;
+                  if (document.pointerLockElement) document.exitPointerLock();
+                }
               }}
               aria-label={showStore ? 'إغلاق المتجر' : 'فتح المتجر'}
               data-testid="button-open-market"
             ><span>🛒</span><span>{showStore?'إغلاق':'متجر'}</span></button>
+            <button
+              type="button"
+              className={`action-btn btn-backpack${showBackpack ? ' active' : ''}`}
+              onClick={openBackpackPanel}
+              aria-label="فتح حقيبة الظهر"
+              data-testid="button-open-backpack"
+            ><span>🎒</span><span>حقيبة</span></button>
           </div>
 
           {placementItem && (
@@ -3087,11 +3655,40 @@ export default function BatmosGame() {
                 inventory={ui}
                 sellPrices={SELL_PRICES}
                 offers={MARKET_OFFERS}
+                storageLevels={{ materials: ui.storages.materials.level, produce: ui.storages.produce.level }}
                 placementItem={placementItem}
-                onClose={() => setShowStore(false)}
+                onClose={closeInventoryPanels}
                 onSell={handleSellGood}
                 onBuy={beginFarmPurchase}
+                onBuildStorage={handleBuildStorage}
                 onCancelPlacement={cancelFarmPlacement}
+              />
+            </div>
+          )}
+
+          {showBackpack && (
+            <div className="inventory-overlay">
+              <BackpackPanel
+                inventory={ui}
+                level={ui.backpackLevel}
+                upgradeCost={getBackpackUpgradeCost(ui.backpackLevel)}
+                onUpgrade={handleUpgradeBackpack}
+                onClose={closeInventoryPanels}
+              />
+            </div>
+          )}
+
+          {activeStorage && (
+            <div className="inventory-overlay">
+              <StoragePanel
+                kind={activeStorage}
+                backpack={ui}
+                backpackLevel={ui.backpackLevel}
+                storage={ui.storages[activeStorage]}
+                upgradeCost={getStorageUpgradeCost(ui.storages[activeStorage].level)}
+                onTransfer={(good, direction, amount) => handleStorageTransfer(activeStorage, good, direction, amount)}
+                onUpgrade={() => handleUpgradeStorage(activeStorage)}
+                onClose={closeInventoryPanels}
               />
             </div>
           )}

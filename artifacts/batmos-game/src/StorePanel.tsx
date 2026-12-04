@@ -8,13 +8,16 @@ import {
   Coins,
   Leaf,
   Minus,
+  Package,
   Plus,
   ShoppingBasket,
   Sprout,
   TreeDeciduous,
+  Warehouse,
   Wheat,
   X,
 } from "lucide-react";
+import { STORAGE_BUILD_COST, STORAGE_LABELS, type StorageKind } from "./inventory-system";
 import "./StorePanel.css";
 
 export type MarketGood = "wood" | "stone" | "meat" | "wheat" | "corn" | "onion" | "apple" | "orange" | "lemon";
@@ -32,14 +35,16 @@ export interface StorePanelProps {
   inventory: MarketInventory;
   sellPrices: Record<MarketGood, number>;
   offers: MarketOffer[];
+  storageLevels: Record<StorageKind, number>;
   placementItem: FarmKind | null;
   onClose(): void;
   onSell(good: MarketGood, quantity: number): void;
   onBuy(kind: FarmKind): void;
+  onBuildStorage(kind: StorageKind): void;
   onCancelPlacement(): void;
 }
 
-type MarketTab = "sell" | "buy";
+type MarketTab = "sell" | "buy" | "storage";
 
 const GOODS: { kind: MarketGood; title: string; category: string }[] = [
   { kind: "wood", title: "خشب", category: "مواد" },
@@ -66,7 +71,7 @@ function formatTime(seconds: number) {
 }
 
 export default function StorePanel({
-  inventory, sellPrices, offers, placementItem, onClose, onSell, onBuy, onCancelPlacement,
+  inventory, sellPrices, offers, storageLevels, placementItem, onClose, onSell, onBuy, onBuildStorage, onCancelPlacement,
 }: StorePanelProps) {
   const [tab, setTab] = useState<MarketTab>("sell");
   const [quantities, setQuantities] = useState<Record<MarketGood, number>>(() => ({
@@ -111,7 +116,10 @@ export default function StorePanel({
           <ArrowUpFromLine size={16} /> بيع المحصول
         </button>
         <button type="button" onClick={() => setTab("buy")} className={tab === "buy" ? "is-active" : ""} aria-pressed={tab === "buy"} data-testid="button-tab-buy">
-          <ArrowDownToLine size={16} /> شراء الغرس
+          <ArrowDownToLine size={16} /> حقول وأشجار
+        </button>
+        <button type="button" onClick={() => setTab("storage")} className={tab === "storage" ? "is-active" : ""} aria-pressed={tab === "storage"} data-testid="button-tab-storage">
+          <Warehouse size={16} /> المخازن
         </button>
       </nav>
 
@@ -121,14 +129,14 @@ export default function StorePanel({
             <div className="batmos-market__section-heading">
               <div>
                 <p className="batmos-market__eyebrow">ما جمعته بيدك</p>
-                <h3 id="market-sell-heading">المخزون المتاح</h3>
+                <h3 id="market-sell-heading">محتويات الحقيبة</h3>
               </div>
               <span className="batmos-market__stock-total" data-testid="value-inventory-count">{availableGoods.reduce((sum, good) => sum + inventory[good.kind], 0).toLocaleString("ar")} غرض</span>
             </div>
             {availableGoods.length === 0 ? (
               <div className="batmos-market__empty" data-testid="status-empty-inventory">
                 <span><ShoppingBasket size={22} /></span>
-                <strong>المخزن خالٍ الآن</strong>
+                <strong>الحقيبة خالية الآن</strong>
                 <p>اجمع بعض الموارد أو احصد محصولك، ثم عُد للمقايضة.</p>
               </div>
             ) : (
@@ -161,12 +169,12 @@ export default function StorePanel({
             )}
             {availableGoods.length > 0 && <p className="batmos-market__footnote" data-testid="text-market-selling-note">السعر المعروض لكل قطعة. اختر الكمية التي تريد مقايضتها.</p>}
           </section>
-        ) : (
+        ) : tab === "buy" ? (
           <section aria-labelledby="market-buy-heading">
             <div className="batmos-market__section-heading">
               <div>
                 <p className="batmos-market__eyebrow">وسّع مزرعتك</p>
-                <h3 id="market-buy-heading">بذور وأشجار للغرس</h3>
+                <h3 id="market-buy-heading">حقول وأشجار</h3>
               </div>
               <span className="batmos-market__offer-count" data-testid="value-offer-count">{offers.length.toLocaleString("ar")} أصناف</span>
             </div>
@@ -203,6 +211,50 @@ export default function StorePanel({
               </div>
             )}
             <p className="batmos-market__footnote" data-testid="text-market-buying-note">تُخصم العملات عند تثبيت الغرس في موضع صالح.</p>
+          </section>
+        ) : (
+          <section aria-labelledby="market-storage-heading">
+            <div className="batmos-market__section-heading">
+              <div>
+                <p className="batmos-market__eyebrow">نظّم مواردك</p>
+                <h3 id="market-storage-heading">مبانٍ للتخزين</h3>
+              </div>
+              <span className="batmos-market__offer-count">السعة 100 لكل مستوى</span>
+            </div>
+            <div className="batmos-market__offers">
+              {(["materials", "produce"] as const).map((kind) => {
+                const level = storageLevels[kind];
+                const built = level > 0;
+                const canAfford = inventory.coins >= STORAGE_BUILD_COST;
+                return (
+                  <article className={`batmos-market__offer ${!built && !canAfford ? "is-unaffordable" : ""}`} key={kind} data-testid={`card-storage-${kind}`}>
+                    <div className="batmos-market__offer-art batmos-market__offer-art--storage">
+                      {kind === "materials" ? <Axe size={24} /> : <ShoppingBasket size={24} />}
+                    </div>
+                    <div className="batmos-market__offer-info">
+                      <div className="batmos-market__offer-title"><h4>{STORAGE_LABELS[kind]}</h4><span>{built ? `المستوى ${level}` : "مبنى جديد"}</span></div>
+                      <div className="batmos-market__offer-details">
+                        <span><Warehouse size={13} /> {built ? `السعة الحالية ${level * 100}` : "سعة ابتدائية 100"}</span>
+                        <span><Package size={13} /> {kind === "materials" ? "الخشب والحجر" : "اللحوم والمحاصيل والثمار"}</span>
+                      </div>
+                    </div>
+                    <div className="batmos-market__purchase">
+                      <strong className="batmos-market__offer-price">{STORAGE_BUILD_COST.toLocaleString("ar")} <Coins size={13} /></strong>
+                      <button
+                        type="button"
+                        disabled={built || !canAfford}
+                        onClick={() => onBuildStorage(kind)}
+                        data-testid={`button-build-storage-${kind}`}
+                        aria-label={built ? `${STORAGE_LABELS[kind]} مبني` : `شراء وبناء ${STORAGE_LABELS[kind]}`}
+                      >
+                        {built ? "مبني" : canAfford ? "شراء وبناء" : "لا يكفي"}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+            <p className="batmos-market__footnote">بعد البناء، اقترب من المبنى لفتح المخزن ونقل العناصر. الترقية متاحة من واجهة المخزن.</p>
           </section>
         )}
       </main>

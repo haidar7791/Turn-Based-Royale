@@ -86,42 +86,8 @@ canvas#game-canvas {
 
 @keyframes pulse-green { 0%,100%{opacity:1;} 50%{opacity:0.5;} }
 
-.resource-panel {
-  position: absolute;
-  top: 28px;
-  right: 12px;
-  width: min(590px, calc(100vw - 24px));
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  grid-template-rows: repeat(2, auto);
-  align-items: stretch;
-  grid-auto-flow: row;
-  gap: 4px;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 7px 8px;
-  z-index: 16;
-}
-.resource-chip {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
-  padding: 3px 2px;
-  color: #f5f2e8;
-  border-radius: 5px;
-  white-space: nowrap;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-.resource-chip > span { flex: 0 0 auto; }
-.resource-chip b { color: #e3e3d6; font-size: 9px; font-weight: 600; }
-.resource-chip strong { color: #fff; font-size: 10px; }
-.resource-coins strong { color: #f3d88b; }
 .resource-notice {
-  position: absolute; top: 106px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: 48px; left: 50%; transform: translateX(-50%);
   max-width: min(420px, 70vw);
   color: #eaffdc; text-align: center; font-size: 13px;
   border-color: rgba(130,220,140,0.55);
@@ -295,6 +261,8 @@ canvas#game-canvas {
 .btn-quest   { border-color: rgba(200,200,220,0.40); font-size: 16px; }
 .btn-market { border-color: rgba(226,197,117,0.8); }
 .btn-market.active { background: rgba(115,87,38,0.78); border-color: #f1ce7d; box-shadow: 0 0 12px rgba(241,206,125,0.35); }
+.btn-backpack { border-color: rgba(162,190,128,0.72); }
+.btn-backpack.active { background: rgba(63,100,58,0.78); border-color: #b2d28c; box-shadow: 0 0 12px rgba(178,210,140,0.35); }
 
 .farm-placement-aim { cursor: crosshair; }
 .farm-placement-banner {
@@ -705,18 +673,9 @@ canvas#game-canvas {
 .btn-restart:hover { background: rgba(255,255,255,0.18); color: #fff; }
 
 @media (max-width: 640px) {
-  .resource-panel {
-    top: 28px;
-    width: calc(100vw - 24px);
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    grid-template-rows: repeat(2, auto);
-    gap: 2px;
-    padding: 6px 5px;
-  }
-  .resource-chip { gap: 1px; font-size: 9px; }
-  .resource-chip b { font-size: 8px; }
-  .resource-chip strong { font-size: 9px; }
-  .resource-notice { top: 116px; }
+  .resource-notice { top: 50px; max-width: min(380px, 76vw); }
+  .action-buttons { right: 10px; bottom: 16px; gap: 6px; }
+  .action-btn { width: 52px; height: 52px; }
   .world-map-control { top: 170px; width: 104px; }
   .world-map-surface--large { width: min(52vh, 100%); }
   .world-map-legend { gap: 8px 12px; font-size: 11px; }
@@ -726,16 +685,7 @@ canvas#game-canvas {
 }
 
 @media (max-width: 380px) {
-  .resource-panel {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    grid-template-rows: repeat(2, auto);
-    gap: 1px;
-    padding-inline: 3px;
-  }
-  .resource-chip { gap: 1px; padding-inline: 0; }
-  .resource-chip b { font-size: 7px; }
-  .resource-chip strong { font-size: 8px; }
-  .resource-notice { top: 124px; }
+  .resource-notice { top: 54px; }
   .world-map-control { width: 94px; }
   .world-map-dialog { padding: 11px; border-radius: 16px; }
   .world-map-surface--large { width: min(44vh, 100%); border-radius: 16px; }

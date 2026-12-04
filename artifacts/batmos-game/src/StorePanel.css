@@ -134,7 +134,7 @@
 }
 .batmos-market__cancel:hover { background: rgba(145, 79, 55, 0.55); }
 
-.batmos-market__tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 16px 18px 0; padding: 4px; border: 1px solid rgba(225, 209, 169, 0.09); border-radius: 11px; background: rgba(8, 11, 8, 0.32); }
+.batmos-market__tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 16px 18px 0; padding: 4px; border: 1px solid rgba(225, 209, 169, 0.09); border-radius: 11px; background: rgba(8, 11, 8, 0.32); }
 .batmos-market__tabs button {
   display: flex;
   align-items: center;
@@ -215,6 +215,7 @@
 .batmos-market__offer.is-unaffordable { background: linear-gradient(105deg, rgba(171, 123, 87, 0.045), rgba(9, 13, 9, 0.21)); }
 .batmos-market__offer-art { width: 47px; height: 47px; color: #c5cd91; border-radius: 13px 13px 13px 5px; background: rgba(114, 141, 75, 0.15); }
 .batmos-market__offer-art--tree { color: #bdcc90; background: rgba(93, 130, 74, 0.2); }
+.batmos-market__offer-art--storage { color: #d4c48c; background: rgba(141, 121, 63, 0.18); }
 .batmos-market__offer-info { flex: 1; min-width: 0; }
 .batmos-market__offer-title { display: flex; align-items: center; gap: 8px; }
 .batmos-market__offer-title h4 { overflow: hidden; margin: 0; color: #ece5d2; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
