@@ -504,24 +504,23 @@ canvas#game-canvas {
 .world-map-marker--food,
 .world-map-marker--mate { font-size: 12px; }
 .world-map-player {
-  width: 17px;
-  height: 19px;
+  width: 10px;
+  height: 13px;
   z-index: 4;
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  border-radius: 6px 6px 8px 8px;
   background: #df4438;
-  box-shadow: 0 0 0 2px rgba(28, 31, 25, 0.62), 0 0 12px rgba(255, 222, 105, 0.95);
+  border-radius: 0;
+  clip-path: polygon(50% 0, 96% 100%, 50% 76%, 4% 100%);
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.95));
 }
 .world-map-player > span {
   position: absolute;
   left: 50%;
-  top: -7px;
-  width: 0;
-  height: 0;
-  transform: translateX(-50%);
-  border-right: 6px solid transparent;
-  border-bottom: 9px solid #fff0a1;
-  border-left: 6px solid transparent;
+  top: 69%;
+  width: 2px;
+  height: 2px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #fff0a1;
 }
 .world-map-caption {
   color: #fff4cf;
